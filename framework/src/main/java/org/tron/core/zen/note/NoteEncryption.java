@@ -77,6 +77,16 @@ public class NoteEncryption {
     if (!JLibrustzcash.librustzcashKaAgree(new KaAgreeParams(pkD, esk, dhsecret))) {
       return Optional.empty();
     }
+    // Rust serializes the shared point canonically. The identity (y = 1, x = 0)
+    // is public, including when an alternate encoding or any small-order pkD
+    // reaches key agreement. Reject before KDF/encryption; keep decryption intact.
+    int nonIdentity = dhsecret[0] ^ 1;
+    for (int i = 1; i < dhsecret.length; i++) {
+      nonIdentity |= dhsecret[i];
+    }
+    if (nonIdentity == 0) {
+      return Optional.empty();
+    }
 
     byte[] kEnc = new byte[NOTEENCRYPTION_CIPHER_KEYSIZE];
     //generate kEnc by sharedsecret and epk
