@@ -258,6 +258,10 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
   private static final byte[] TURKISH_KEY_MIGRATION_DONE =
       "TURKISH_KEY_MIGRATION_DONE".getBytes();
 
+  private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE = "ALLOW_OPTIMIZE_TVM_STORAGE".getBytes();
+  private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE_KEY =
+      "ALLOW_OPTIMIZE_TVM_STORAGE_KEY".getBytes();
+
   @Autowired
   private DynamicPropertiesStore(@Value("properties") String dbName) {
     super(dbName);
@@ -3081,6 +3085,40 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
         .map(BytesCapsule::getData)
         .map(ByteArray::toLong)
         .orElse(0L);
+  }
+
+  public long getAllowOptimizeTvmStorage() {
+    return Optional.ofNullable(getUnchecked(ALLOW_OPTIMIZE_TVM_STORAGE))
+        .map(BytesCapsule::getData)
+        .map(ByteArray::toLong)
+        .orElse(0L);
+  }
+
+  public void saveAllowOptimizeTvmStorage(long value) {
+    this.put(ALLOW_OPTIMIZE_TVM_STORAGE, new BytesCapsule(ByteArray.fromLong(value)));
+  }
+
+  public boolean allowOptimizeTvmStorage() {
+    return getAllowOptimizeTvmStorage() == 1L;
+  }
+
+  public long getAllowOptimizeTvmStorageKey() {
+    return Optional.ofNullable(getUnchecked(ALLOW_OPTIMIZE_TVM_STORAGE_KEY))
+        .map(BytesCapsule::getData)
+        .map(ByteArray::toLong)
+        .orElse(0L);
+  }
+
+  public void saveAllowOptimizeTvmStorageKey(long value) {
+    this.put(ALLOW_OPTIMIZE_TVM_STORAGE_KEY, new BytesCapsule(ByteArray.fromLong(value)));
+  }
+
+  public boolean allowOptimizeTvmStorageKey() {
+    return getAllowOptimizeTvmStorageKey() == 1L;
+  }
+
+  public boolean allowTvmStorageOptimization() {
+    return allowOptimizeTvmStorage() || allowOptimizeTvmStorageKey();
   }
 
   private static class DynamicResourceProperties {
