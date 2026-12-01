@@ -1,27 +1,38 @@
 package org.tron.core.vm.program;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import org.junit.After;
 import org.junit.Test;
 import org.tron.core.vm.Op;
+import org.tron.core.vm.config.VMConfig;
 
 public class JumpDestBitmapTest {
 
+  @After
+  public void tearDown() {
+    VMConfig.clearLocalSnapshot();
+  }
+
   @Test
   public void bitmapMatchesTheOldJumpDestSet() {
-    assertSame(new byte[0]);
-    assertSame(new byte[] {op(Op.JUMPDEST)});
-    assertSame(new byte[] {op(Op.PUSH1), op(Op.JUMPDEST), op(Op.JUMPDEST)});
-    assertSame(new byte[] {op(Op.PUSH1), op(Op.JUMPDEST)});
-    assertSame(truncatedPush32());
-    assertSame(everyPushWidth());
-    assertSame(allJumpDests(300));
+    setResourceOptimization(true);
+    assertSame(new byte[0], true);
+    assertSame(new byte[] {op(Op.JUMPDEST)}, true);
+    assertSame(new byte[] {op(Op.PUSH1), op(Op.JUMPDEST), op(Op.JUMPDEST)}, true);
+    assertSame(new byte[] {op(Op.PUSH1), op(Op.JUMPDEST)}, true);
+    assertSame(truncatedPush32(), true);
+    assertSame(everyPushWidth(), true);
+    assertSame(allJumpDests(300), true);
 
     ProgramPrecompile analysis = ProgramPrecompile.compile(new byte[] {op(Op.JUMPDEST)});
+    assertTrue(analysis.usesBitmap());
     assertEquals(false, analysis.hasJumpDest(-1));
     assertEquals(false, analysis.hasJumpDest(1));
     assertEquals(false, analysis.hasJumpDest(Integer.MIN_VALUE));
@@ -29,11 +40,13 @@ public class JumpDestBitmapTest {
 
   @Test
   public void singleJumpDestDoesNotSetOtherBits() {
+    setResourceOptimization(true);
     for (int length = 1; length <= 65; length++) {
       for (int dest = 0; dest < length; dest++) {
         byte[] ops = new byte[length];
         ops[dest] = op(Op.JUMPDEST);
         ProgramPrecompile analysis = ProgramPrecompile.compile(ops);
+        assertTrue(analysis.usesBitmap());
         for (int pc = -1; pc <= length; pc++) {
           assertEquals("length " + length + " dest " + dest + " pc " + pc,
               pc == dest, analysis.hasJumpDest(pc));
@@ -44,6 +57,7 @@ public class JumpDestBitmapTest {
 
   @Test
   public void randomBytecodeMatchesTheOldJumpDestSet() {
+    setResourceOptimization(true);
     Random random = new Random(0x5b60617fL);
     for (int sample = 0; sample < 10000; sample++) {
       byte[] ops = new byte[random.nextInt(8193)];
@@ -56,18 +70,61 @@ public class JumpDestBitmapTest {
           }
         }
       }
-      assertSame(ops);
+      assertSame(ops, true);
     }
   }
 
-  private static void assertSame(byte[] ops) {
+  @Test
+  public void proposalGateSelectsLegacyHashSetUntilResourceOptimizationActivates() {
+    byte[][] samples = new byte[][] {
+        new byte[0],
+        new byte[] {op(Op.JUMPDEST)},
+        new byte[] {op(Op.PUSH1), op(Op.JUMPDEST), op(Op.JUMPDEST)},
+        new byte[] {op(Op.PUSH1), op(Op.JUMPDEST)},
+        truncatedPush32(),
+        everyPushWidth(),
+        allJumpDests(300)
+    };
+
+    for (byte[] ops : samples) {
+      setResourceOptimization(false);
+      ProgramPrecompile legacy = assertSame(ops, false);
+
+      setResourceOptimization(true);
+      ProgramPrecompile bitmap = assertSame(ops, true);
+
+      // Compiled instances must remain self-consistent across subsequent gate flips.
+      setResourceOptimization(true);
+      assertMatchesExpected(ops, legacy, oldJumpDests(ops));
+      setResourceOptimization(false);
+      assertMatchesExpected(ops, bitmap, oldJumpDests(ops));
+    }
+  }
+
+  private static ProgramPrecompile assertSame(byte[] ops, boolean expectBitmap) {
     ProgramPrecompile analysis = ProgramPrecompile.compile(ops);
-    Set<Integer> expected = oldJumpDests(ops);
+    if (expectBitmap) {
+      assertTrue(analysis.usesBitmap());
+    } else {
+      assertFalse(analysis.usesBitmap());
+    }
+    assertMatchesExpected(ops, analysis, oldJumpDests(ops));
+    return analysis;
+  }
+
+  private static void assertMatchesExpected(byte[] ops, ProgramPrecompile analysis,
+      Set<Integer> expected) {
     for (int pc = -2; pc <= ops.length + 2; pc++) {
       assertEquals(ops.length + " pc " + pc, expected.contains(pc), analysis.hasJumpDest(pc));
     }
     assertEquals(false, analysis.hasJumpDest(Integer.MIN_VALUE));
     assertEquals(false, analysis.hasJumpDest(Integer.MAX_VALUE));
+  }
+
+  private static void setResourceOptimization(boolean enabled) {
+    VMConfig.Snapshot snapshot = new VMConfig.Snapshot();
+    snapshot.allowTvmResourceOptimization = enabled;
+    VMConfig.setLocalSnapshot(snapshot);
   }
 
   private static Set<Integer> oldJumpDests(byte[] ops) {
