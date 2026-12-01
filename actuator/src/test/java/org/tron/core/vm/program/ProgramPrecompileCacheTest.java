@@ -102,11 +102,13 @@ public class ProgramPrecompileCacheTest {
 
     ProgramPrecompile recompiled = program(0).getProgramPrecompile();
 
+    assertFalse(recompiled.usesBitmap());
     assertNotSame(legacy, recompiled);
     assertAnalysis(recompiled);
     assertSame(recompiled, program(0).getProgramPrecompile());
     assertEquals(cache.maxSize(), cache.size());
     setResourceOptimization(true);
+    assertTrue(mostRecent.usesBitmap());
     assertSame(mostRecent, program(cache.maxSize()).getProgramPrecompile());
     assertEquals(cache.maxSize(), cache.size());
   }
@@ -129,11 +131,13 @@ public class ProgramPrecompileCacheTest {
   @Test
   public void constantCallsBypassTheSharedCacheAcrossModes() {
     ProgramPrecompile legacy = program(0).getProgramPrecompile();
+    assertFalse(legacy.usesBitmap());
     when(invoke.isConstantCall()).thenReturn(true);
     for (boolean enabled : new boolean[]{false, true, false, true}) {
       setResourceOptimization(enabled);
       Program frame = program(0);
       ProgramPrecompile compiled = frame.getProgramPrecompile();
+      assertEquals(enabled, compiled.usesBitmap());
       assertAnalysis(compiled);
       assertNotSame(legacy, compiled);
       assertSame(compiled, frame.getProgramPrecompile());
@@ -146,13 +150,16 @@ public class ProgramPrecompileCacheTest {
   }
 
   private void assertFixtureEntries(ProgramPrecompile legacy, ProgramPrecompile optimized) {
+    assertFalse(legacy.usesBitmap());
     assertAnalysis(legacy);
     assertAnalysis(optimized);
     // A randomized optimized hash may equal the legacy hash; reuse is valid in that case.
     if (hashChangesAcrossModes) {
+      assertTrue(optimized.usesBitmap());
       assertNotSame(legacy, optimized);
       assertEquals(2, cache.size());
     } else {
+      assertFalse(optimized.usesBitmap());
       assertSame(legacy, optimized);
       assertEquals(1, cache.size());
     }
