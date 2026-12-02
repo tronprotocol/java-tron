@@ -90,6 +90,24 @@ public class BroadcastHexServletAdmissionTest {
     verify(wallet).broadcastTransaction(tx);
   }
 
+  @Test
+  public void malformedJsonBodyGetsInvalidJsonBody() throws Exception {
+    for (String body : new String[] {"{\"transaction\":", "[1]", "abc", "null", ""}) {
+      BroadcastHexServlet servlet = new BroadcastHexServlet();
+      Wallet wallet = mock(Wallet.class);
+      ReflectionTestUtils.setField(servlet, "wallet", wallet);
+      MockHttpServletRequest request =
+          new MockHttpServletRequest("POST", "/wallet/broadcasthex");
+      request.setContentType("application/json");
+      request.setContent(body.getBytes(StandardCharsets.UTF_8));
+      MockHttpServletResponse response = new MockHttpServletResponse();
+      servlet.doPost(request, response);
+      assertEquals(body, "{\"Error\":\"INVALID JSON body\"}",
+          response.getContentAsString().trim());
+      verifyNoInteractions(wallet);
+    }
+  }
+
   private static void assertRejectedWithoutWallet(byte[] payload) throws Exception {
     assertRejectedWithoutWallet(new BroadcastHexServlet(), payload);
   }

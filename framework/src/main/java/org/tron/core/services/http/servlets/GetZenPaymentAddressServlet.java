@@ -30,7 +30,7 @@ public class GetZenPaymentAddressServlet extends RateLimiterServlet {
       String input = request.getReader().lines()
           .collect(Collectors.joining(System.lineSeparator()));
       Util.checkBodySize(input);
-      JSONObject jsonObject = JSONObject.parseObject(input);
+      JSONObject jsonObject = Util.parseJsonBody(input);
       boolean visible = Util.getVisiblePost(input);
 
       String ivk = jsonObject.getString("ivk");

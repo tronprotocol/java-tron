@@ -21,6 +21,7 @@ import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.ContractSizeNotEqualToOneException;
 import org.tron.core.exception.ContractValidateException;
+import org.tron.core.exception.InvalidHttpParameterException;
 import org.tron.core.services.http.servlets.JsonFormat.ParseException;
 import org.tron.json.JSONObject;
 import org.tron.protos.Protocol;
@@ -165,9 +166,9 @@ public class UtilTest extends BaseTest {
       Util.checkBodySize(withinHttpLimit);
 
       String exceedsHttpLimit = new String(new char[201]).replace('\0', 'b');
-      Exception e = Assert.assertThrows(Exception.class,
+      Exception e = Assert.assertThrows(InvalidHttpParameterException.class,
           () -> Util.checkBodySize(exceedsHttpLimit));
-      Assert.assertTrue(e.getMessage().contains("200"));
+      Assert.assertEquals("body size is too big, the limit is 200", e.getMessage());
     } finally {
       Args.getInstance().setHttpMaxMessageSize(originalHttpMax);
       Args.getInstance().setMaxMessageSize(originalRpcMax);

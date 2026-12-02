@@ -3,6 +3,7 @@ package org.tron.common.jetty;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -407,6 +408,45 @@ public class SizeLimitHandlerTest {
     Assert.assertTrue(response, response.contains("BadMessageException"));
     String detail = (HTTP_MAX_BODY_SIZE + 1) + ">" + HTTP_MAX_BODY_SIZE;
     Assert.assertTrue(response, response.contains(detail));
+  }
+
+  @Test
+  public void testChunkedOversizedBodyGetsBodySizeErrorFromRealServlet() throws Exception {
+    boolean originalNonBlocking = Args.getInstance().isRateLimiterApiNonBlocking();
+    Args.getInstance().setRateLimiterApiNonBlocking(false);
+
+    Wallet wallet = mock(Wallet.class);
+    GetBlockByNumServlet servlet = new GetBlockByNumServlet();
+    ReflectionTestUtils.setField(servlet, "wallet", wallet);
+    ReflectionTestUtils.setField(servlet, "container", new RateLimiterContainer());
+
+    int port = PublicMethod.chooseRandomPort();
+    TestHttpService service = new TestHttpService(port, HTTP_MAX_BODY_SIZE) {
+      @Override
+      protected void addServlet(ServletContextHandler context) {
+        context.addServlet(new ServletHolder(servlet), "/wallet/getblockbynum");
+      }
+    };
+    try {
+      service.start().get(10, TimeUnit.SECONDS);
+      URI uri = new URI(String.format("http://localhost:%d/wallet/getblockbynum", port));
+      String body = "{\"num\":0,\"_pad\":\"" + repeat('A', HTTP_MAX_BODY_SIZE) + "\"}";
+      InputStreamEntity chunked = new InputStreamEntity(
+          new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), -1);
+      chunked.setContentType(ContentType.APPLICATION_JSON.getMimeType());
+
+      String response = postForBody(uri, chunked);
+
+      Assert.assertEquals(response, "body size is too big, the limit is " + HTTP_MAX_BODY_SIZE,
+          JSONObject.parseObject(response).getString("Error"));
+      verifyNoInteractions(wallet);
+    } finally {
+      try {
+        service.stop();
+      } finally {
+        Args.getInstance().setRateLimiterApiNonBlocking(originalNonBlocking);
+      }
+    }
   }
 
   @Test

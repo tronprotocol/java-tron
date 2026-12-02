@@ -58,7 +58,7 @@ public class GetTransactionListFromPendingServletTest {
   @Test
   public void testGetWithManagerFailure() throws Exception {
     when(manager.getTxListFromPending())
-        .thenThrow(new IllegalStateException("internal pending queue detail"));
+        .thenThrow(new RuntimeException("internal pending queue detail"));
 
     MockHttpServletResponse response = getPendingList();
 
