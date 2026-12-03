@@ -586,7 +586,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     return Sha256Hash.of(this.transaction.getRawData().toByteArray());
   }
 
-  public void sign(byte[] privateKey) {
+  public synchronized void sign(byte[] privateKey) {
     SignInterface cryptoEngine = SignUtils.fromPrivate(privateKey);
     ByteString sig = ByteString.copyFrom(cryptoEngine.Base64toBytes(cryptoEngine
         .signHash(getTransactionId().getBytes())));
@@ -691,7 +691,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     return this.id;
   }
 
-  private void setRawData(Transaction.raw rawData) {
+  private synchronized void setRawData(Transaction.raw rawData) {
     this.transaction = this.transaction.toBuilder().setRawData(rawData).build();
     // Cached identity and verification are bound to raw_data.
     this.id = null;
