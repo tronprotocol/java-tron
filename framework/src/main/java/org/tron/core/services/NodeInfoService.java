@@ -97,25 +97,6 @@ public class NodeInfoService {
       }
     }
     machineInfo.setMemoryDescInfoList(memoryDescInfoList);
-    // Node info does not report deadlocked threads.
-    // long[] deadlockedIds = threadMXBean.findDeadlockedThreads();
-    // if (ArrayUtils.isNotEmpty(deadlockedIds)) {
-    //   machineInfo.setDeadLockThreadCount(deadlockedIds.length);
-    //   ThreadInfo[] deadlockInfos = threadMXBean.getThreadInfo(deadlockedIds);
-    //   List<DeadLockThreadInfo> deadLockThreadInfoList = new ArrayList<>();
-    //   for (ThreadInfo deadlockInfo : deadlockInfos) {
-    //     DeadLockThreadInfo deadLockThreadInfo = new DeadLockThreadInfo();
-    //     deadLockThreadInfo.setName(deadlockInfo.getThreadName());
-    //     deadLockThreadInfo.setLockName(deadlockInfo.getLockName());
-    //     deadLockThreadInfo.setLockOwner(deadlockInfo.getLockOwnerName());
-    //     deadLockThreadInfo.setBlockTime(deadlockInfo.getBlockedTime());
-    //     deadLockThreadInfo.setWaitTime(deadlockInfo.getWaitedTime());
-    //     deadLockThreadInfo.setState(deadlockInfo.getThreadState().name());
-    //     deadLockThreadInfo.setStackTrace(Arrays.toString(deadlockInfo.getStackTrace()));
-    //     deadLockThreadInfoList.add(deadLockThreadInfo);
-    //   }
-    //   machineInfo.setDeadLockThreadInfoList(deadLockThreadInfoList);
-    // }
     nodeInfo.setMachineInfo(machineInfo);
   }
 
