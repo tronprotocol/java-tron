@@ -95,4 +95,24 @@ public class BroadcastServletTest extends BaseHttpTest {
     assertEquals("Field 'raw_data' is not an object",
         JSONObject.parseObject(response.getContentAsString()).getString("Error"));
   }
+
+  @Test
+  public void testPostReportsMissingTransactionStructure() throws Exception {
+    String[][] cases = {
+        {"", "INVALID JSON body"},
+        {"{}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":null}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":{}}", "Field 'contract' is missing"},
+        {"{\"raw_data\":{\"contract\":null}}", "Field 'contract' is missing"}
+    };
+    for (String[] c : cases) {
+      MockHttpServletResponse response = newResponse();
+      servlet.doPost(postRequest(c[0]), response);
+
+      assertEquals(c[0], 200, response.getStatus());
+      assertEquals(c[0], c[1],
+          JSONObject.parseObject(response.getContentAsString()).getString("Error"));
+    }
+    verifyNoInteractions(wallet);
+  }
 }

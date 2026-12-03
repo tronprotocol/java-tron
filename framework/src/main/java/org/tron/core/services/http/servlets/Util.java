@@ -356,12 +356,18 @@ public class Util {
    */
   public static Transaction packTransaction(String strTransaction, boolean selfType)
       throws ContractSizeNotEqualToOneException, ParseException {
-    JSONObject jsonTransaction = JSON.parseObject(strTransaction);
+    JSONObject jsonTransaction = parseJsonBody(strTransaction);
     JSONObject rawData;
     JSONArray rawContractArray;
     try {
       rawData = jsonTransaction.getJSONObject("raw_data");
+      if (rawData == null) {
+        throw new InvalidHttpParameterException("Field 'raw_data' is missing");
+      }
       rawContractArray = rawData.getJSONArray("contract");
+      if (rawContractArray == null) {
+        throw new InvalidHttpParameterException("Field 'contract' is missing");
+      }
     } catch (JSONException e) {
       throw new InvalidHttpParameterException(
           e.getCause() == null ? e.getMessage() : INVALID_JSON_BODY, e);

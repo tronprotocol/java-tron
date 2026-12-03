@@ -326,7 +326,15 @@ public class UtilMockTest  {
         {"{\"raw_data\":\"[1]\"}", "can not cast to JSONObject."},
         {"{\"raw_data\":{\"contract\":\"{}\"}}", "Expected JSON array but got: OBJECT"},
         {"{\"raw_data\":\"{\"}", "INVALID JSON body"},
-        {"{\"raw_data\":{\"contract\":\"[\"}}", "INVALID JSON body"}
+        {"{\"raw_data\":{\"contract\":\"[\"}}", "INVALID JSON body"},
+        {"", "INVALID JSON body"},
+        {" ", "INVALID JSON body"},
+        {"null", "INVALID JSON body"},
+        {"[1]", "INVALID JSON body"},
+        {"{}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":null}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":{}}", "Field 'contract' is missing"},
+        {"{\"raw_data\":{\"contract\":null}}", "Field 'contract' is missing"}
     };
     for (String[] c : cases) {
       InvalidHttpParameterException e = Assert.assertThrows(c[0],
