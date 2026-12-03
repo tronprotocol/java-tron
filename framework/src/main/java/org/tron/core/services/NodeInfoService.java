@@ -5,22 +5,18 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.RuntimeMXBean;
-import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map.Entry;
 
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.tron.common.entity.NodeInfo;
 import org.tron.common.entity.NodeInfo.ConfigNodeInfo;
 import org.tron.common.entity.NodeInfo.MachineInfo;
-import org.tron.common.entity.NodeInfo.MachineInfo.DeadLockThreadInfo;
 import org.tron.common.entity.NodeInfo.MachineInfo.MemoryDescInfo;
 import org.tron.common.entity.PeerInfo;
 import org.tron.common.parameter.CommonParameter;
@@ -101,25 +97,25 @@ public class NodeInfoService {
       }
     }
     machineInfo.setMemoryDescInfoList(memoryDescInfoList);
-    //dead lock thread
-    long[] deadlockedIds = threadMXBean.findDeadlockedThreads();
-    if (ArrayUtils.isNotEmpty(deadlockedIds)) {
-      machineInfo.setDeadLockThreadCount(deadlockedIds.length);
-      ThreadInfo[] deadlockInfos = threadMXBean.getThreadInfo(deadlockedIds);
-      List<DeadLockThreadInfo> deadLockThreadInfoList = new ArrayList<>();
-      for (ThreadInfo deadlockInfo : deadlockInfos) {
-        DeadLockThreadInfo deadLockThreadInfo = new DeadLockThreadInfo();
-        deadLockThreadInfo.setName(deadlockInfo.getThreadName());
-        deadLockThreadInfo.setLockName(deadlockInfo.getLockName());
-        deadLockThreadInfo.setLockOwner(deadlockInfo.getLockOwnerName());
-        deadLockThreadInfo.setBlockTime(deadlockInfo.getBlockedTime());
-        deadLockThreadInfo.setWaitTime(deadlockInfo.getWaitedTime());
-        deadLockThreadInfo.setState(deadlockInfo.getThreadState().name());
-        deadLockThreadInfo.setStackTrace(Arrays.toString(deadlockInfo.getStackTrace()));
-        deadLockThreadInfoList.add(deadLockThreadInfo);
-      }
-      machineInfo.setDeadLockThreadInfoList(deadLockThreadInfoList);
-    }
+    // Node info does not report deadlocked threads.
+    // long[] deadlockedIds = threadMXBean.findDeadlockedThreads();
+    // if (ArrayUtils.isNotEmpty(deadlockedIds)) {
+    //   machineInfo.setDeadLockThreadCount(deadlockedIds.length);
+    //   ThreadInfo[] deadlockInfos = threadMXBean.getThreadInfo(deadlockedIds);
+    //   List<DeadLockThreadInfo> deadLockThreadInfoList = new ArrayList<>();
+    //   for (ThreadInfo deadlockInfo : deadlockInfos) {
+    //     DeadLockThreadInfo deadLockThreadInfo = new DeadLockThreadInfo();
+    //     deadLockThreadInfo.setName(deadlockInfo.getThreadName());
+    //     deadLockThreadInfo.setLockName(deadlockInfo.getLockName());
+    //     deadLockThreadInfo.setLockOwner(deadlockInfo.getLockOwnerName());
+    //     deadLockThreadInfo.setBlockTime(deadlockInfo.getBlockedTime());
+    //     deadLockThreadInfo.setWaitTime(deadlockInfo.getWaitedTime());
+    //     deadLockThreadInfo.setState(deadlockInfo.getThreadState().name());
+    //     deadLockThreadInfo.setStackTrace(Arrays.toString(deadlockInfo.getStackTrace()));
+    //     deadLockThreadInfoList.add(deadLockThreadInfo);
+    //   }
+    //   machineInfo.setDeadLockThreadInfoList(deadLockThreadInfoList);
+    // }
     nodeInfo.setMachineInfo(machineInfo);
   }
 
