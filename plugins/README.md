@@ -166,7 +166,7 @@ DB backfill bloom rebuilds missing historical SectionBloom indexes from transact
 - Blocks without a `transactionRetStore` entry are skipped and reported as `Blocks without transactionRet`, separately from successfully processed blocks. Empty blocks normally have no entry. Skipping does not cause a nonzero exit status; the tool processes retained transaction results without checking the block database for historical completeness.
 - The start and end block numbers are inclusive.
 - The command creates or updates the `section-bloom` database in the specified database directory.
-- An existing `section-bloom` directory uses its own engine. A new one inherits the engine of `transactionRetStore`. Missing `engine.properties` is treated as LevelDB for compatibility with older databases.
+- A non-empty `section-bloom` directory uses its own engine. A missing or empty target directory inherits the engine of `transactionRetStore`. The source databases and any non-empty target must use the same engine; a mismatch is rejected before opening any database. Missing `engine.properties` is treated as LevelDB for compatibility with older databases.
 - On ARM64, only RocksDB is supported. LevelDB is rejected before any database is opened or created.
 - Under these prerequisites, the operation is idempotent. If it is interrupted, safely rerun the same block range. Existing SectionBloom bits are preserved, and unchanged index records are not rewritten. Do not run multiple backfill processes concurrently.
 

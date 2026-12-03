@@ -420,20 +420,71 @@ public class DbBackfillBloomTest {
           writeEngine("section-bloom", engine);
         }
         DbType type = "ROCKSDB".equals(engine) ? DbType.RocksDB : DbType.LevelDB;
-        String reference = existingBloom ? "section-bloom" : "transactionRetStore";
         try (MockedStatic<Arch> arch = mockStatic(Arch.class, CALLS_REAL_METHODS);
             MockedStatic<DbTool> dbTool = mockDatabases()) {
           arch.when(Arch::getOsArch).thenReturn("amd64");
           dbTool.when(() -> DbTool.getDbType(anyString(), anyString())).thenCallRealMethod();
           Assert.assertEquals(0, execute("-e", "1"));
-          dbTool.verify(() -> DbTool.getDbType(databaseRoot.toString(), reference));
-          dbTool.verify(() -> DbTool.getDbType(anyString(), anyString()), times(1));
           for (String name : new String[] {"transactionRetStore", "section-bloom", "properties"}) {
             dbTool.verify(() -> DbTool.getDB(databaseRoot.toString(), name, type));
           }
-          arch.verify(() -> Arch.throwIfUnsupportedArm64Exception(anyString()),
-              type == DbType.LevelDB ? times(1) : never());
         }
+      }
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void testEmptyBloomDirectoryInheritsSourceEngine() throws Exception {
+    writeSource(1, 1, 1);
+    File target = new File(databaseRoot, "section-bloom");
+    Files.createDirectories(target.toPath());
+    Assert.assertEquals(0, execute("-e", "1"));
+    Assert.assertEquals(DbType.RocksDB,
+        DbTool.getDbType(databaseRoot.toString(), "section-bloom"));
+    BitSet expected = new BitSet();
+    expected.set(1);
+    assertIndexedBlocks(expected);
+  }
+
+  @Test(timeout = 30_000)
+  public void testRejectsInconsistentEnginesBeforeOpeningDatabases() throws Exception {
+    for (String mismatched : new String[] {"transactionRetStore", "properties", "section-bloom"}) {
+      databaseRoot = temporaryFolder.newFolder();
+      for (String name : new String[] {"transactionRetStore", "properties", "section-bloom"}) {
+        writeEngine(name, name.equals(mismatched) ? "LEVELDB" : "ROCKSDB");
+      }
+      try (MockedStatic<Arch> arch = mockStatic(Arch.class, CALLS_REAL_METHODS);
+          MockedStatic<DbTool> dbTool = mockDatabases()) {
+        arch.when(Arch::getOsArch).thenReturn("amd64");
+        dbTool.when(() -> DbTool.getDbType(anyString(), anyString())).thenCallRealMethod();
+        Assert.assertEquals(1, execute());
+        Assert.assertTrue(errors.toString().contains("Database engines are inconsistent"));
+        assertNoDatabasesOpened(dbTool);
+      }
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void testRejectsNonEmptyBloomWithMissingOrEmptyEngineBeforeOpeningDatabases()
+      throws Exception {
+    for (boolean emptyEngineFile : new boolean[] {false, true}) {
+      databaseRoot = temporaryFolder.newFolder();
+      writeEngine("transactionRetStore", "ROCKSDB");
+      writeEngine("properties", "ROCKSDB");
+      writeEngine("section-bloom", null);
+      File target = new File(databaseRoot, "section-bloom");
+      Files.write(target.toPath().resolve("CURRENT"),
+          "MANIFEST-000001\n".getBytes(StandardCharsets.UTF_8));
+      if (emptyEngineFile) {
+        Files.write(target.toPath().resolve(DBUtils.FILE_ENGINE), new byte[0]);
+      }
+      try (MockedStatic<Arch> arch = mockStatic(Arch.class, CALLS_REAL_METHODS);
+          MockedStatic<DbTool> dbTool = mockDatabases()) {
+        arch.when(Arch::getOsArch).thenReturn("amd64");
+        dbTool.when(() -> DbTool.getDbType(anyString(), anyString())).thenCallRealMethod();
+        Assert.assertEquals(1, execute());
+        Assert.assertTrue(errors.toString().contains("Database engines are inconsistent"));
+        assertNoDatabasesOpened(dbTool);
       }
     }
   }
@@ -448,7 +499,8 @@ public class DbBackfillBloomTest {
         if (existingBloom) {
           writeEngine("section-bloom", engine);
         }
-        String reference = existingBloom ? "section-bloom" : "transactionRetStore";
+        String reference = existingBloom && engine != null
+            ? "section-bloom" : "transactionRetStore";
         try (MockedStatic<Arch> arch = mockStatic(Arch.class, CALLS_REAL_METHODS);
             MockedStatic<DbTool> dbTool = mockDatabases()) {
           arch.when(Arch::getOsArch).thenReturn(existingBloom ? "arm64" : "aarch64");

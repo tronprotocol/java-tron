@@ -239,9 +239,20 @@ public class DbBackfillBloom implements Callable<Integer> {
         if (!sectionBloomDirectory.isDirectory()) {
           throw new IllegalArgumentException("Database 'section-bloom' is not a directory");
         }
-        engineDbName = SECTION_BLOOM_DB_NAME;
+        String[] entries = sectionBloomDirectory.list();
+        if (entries == null) {
+          throw new IllegalArgumentException("Cannot list database 'section-bloom'");
+        }
+        // An empty target inherits the source engine.
+        if (entries.length > 0) {
+          engineDbName = SECTION_BLOOM_DB_NAME;
+        }
       }
       dbType = getSupportedDbType(engineDbName);
+      if (dbType != getSupportedDbType(TRANSACTION_RET_DB_NAME)
+          || dbType != getSupportedDbType(PROPERTIES_DB_NAME)) {
+        throw new IllegalArgumentException("Database engines are inconsistent");
+      }
     } catch (IllegalArgumentException | UnsupportedOperationException e) {
       printError(e, "Database engine validation failed: %s", e.getMessage());
       return false;
