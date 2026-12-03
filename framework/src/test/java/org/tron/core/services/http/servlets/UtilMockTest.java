@@ -441,6 +441,16 @@ public class UtilMockTest  {
     Assert.assertEquals(expect, ret2);
   }
 
+  @Test
+  public void testGetJsonStringReportsBadFormEncodingWithFixedText() {
+    String[] forms = {"a=%zz", "a=%zz&b=1", "a=%FF", "a=%"};
+    for (String form : forms) {
+      InvalidHttpParameterException e = Assert.assertThrows(form,
+          InvalidHttpParameterException.class, () -> Util.getJsonString(form));
+      Assert.assertEquals(form, "INVALID form body", e.getMessage());
+    }
+  }
+
   private static String buildForm(int n, boolean distinct) {
     StringJoiner joiner = new StringJoiner("&");
     for (int i = 0; i < n; i++) {

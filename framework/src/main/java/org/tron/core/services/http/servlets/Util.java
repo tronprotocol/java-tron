@@ -110,6 +110,7 @@ public class Util {
       "invalid " + PERMISSION_ID + ": expect a 32-bit integer";
   private static final int MAX_JSON_INTEGER_VALUE_LENGTH = 64;
   private static final String INVALID_JSON_BODY = "INVALID JSON body";
+  private static final String INVALID_FORM_BODY = "INVALID form body";
   public static final String VISIBLE = "visible";
   public static final String INT64_AS_STRING_PARAM = "int64_as_string";
   public static final String TRANSACTION = "transaction";
@@ -847,7 +848,11 @@ public class Util {
     }
     checkFormPairs(str);
     MultiMap<String> params = new MultiMap<>();
-    UrlEncoded.decodeUtf8To(str, params);
+    try {
+      UrlEncoded.decodeUtf8To(str, params);
+    } catch (IllegalArgumentException e) {
+      throw new InvalidHttpParameterException(INVALID_FORM_BODY, e);
+    }
     JSONObject json = new JSONObject();
     for (Map.Entry<String, List<String>> entry : params.entrySet()) {
       String key = entry.getKey();

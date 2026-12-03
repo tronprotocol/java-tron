@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.protobuf.ByteString;
+import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -86,6 +87,20 @@ public class GetAssetIssueByNameServletTest extends BaseHttpTest {
     servlet.doPost(request, response);
     assertEquals(200, response.getStatus());
     assertEquals("unsupported charset in Content-Type",
+        JSONObject.parseObject(response.getContentAsString()).getString("Error"));
+    verify(wallet, never()).getAssetIssueByName(any());
+  }
+
+  @Test
+  public void testPostRejectsBadFormEncoding() throws Exception {
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    request.setMethod("POST");
+    request.setContentType("application/x-www-form-urlencoded");
+    request.setContent("value=%zz".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse response = newResponse();
+    servlet.doPost(request, response);
+    assertEquals(200, response.getStatus());
+    assertEquals("INVALID form body",
         JSONObject.parseObject(response.getContentAsString()).getString("Error"));
     verify(wallet, never()).getAssetIssueByName(any());
   }
