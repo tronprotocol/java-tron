@@ -4,6 +4,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -21,6 +22,8 @@ import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
 import org.tron.core.exception.EventBloomException;
+import org.tron.plugins.utils.DBUtils;
+import org.tron.plugins.utils.FileUtils;
 import org.tron.plugins.utils.db.DBInterface;
 import org.tron.plugins.utils.db.DBIterator;
 import org.tron.plugins.utils.db.DbTool;
@@ -239,9 +242,20 @@ public class DbBackfillBloom implements Callable<Integer> {
         if (!sectionBloomDirectory.isDirectory()) {
           throw new IllegalArgumentException("Database 'section-bloom' is not a directory");
         }
-        engineDbName = SECTION_BLOOM_DB_NAME;
+        String[] entries = sectionBloomDirectory.list();
+        if (entries == null) {
+          throw new IllegalArgumentException("Cannot list database 'section-bloom'");
+        }
+        // An empty target inherits the source engine.
+        if (entries.length > 0) {
+          engineDbName = SECTION_BLOOM_DB_NAME;
+        }
       }
       dbType = getSupportedDbType(engineDbName);
+      if (dbType != getSupportedDbType(TRANSACTION_RET_DB_NAME)
+          || dbType != getSupportedDbType(PROPERTIES_DB_NAME)) {
+        throw new IllegalArgumentException("Database engines are inconsistent");
+      }
     } catch (IllegalArgumentException | UnsupportedOperationException e) {
       printError(e, "Database engine validation failed: %s", e.getMessage());
       return false;
@@ -264,7 +278,21 @@ public class DbBackfillBloom implements Callable<Integer> {
     }
   }
 
+  private void validateEngineMetadata(String dbName) {
+    File engineFile = new File(new File(databaseDirectory, dbName), DBUtils.FILE_ENGINE);
+    // Only an absent marker may use the legacy LevelDB fallback.
+    if (Files.notExists(engineFile.toPath())) {
+      return;
+    }
+    String engine = FileUtils.readProperty(engineFile.toString(), DBUtils.KEY_ENGINE);
+    if (!DBUtils.LEVELDB.equalsIgnoreCase(engine) && !DBUtils.ROCKSDB.equalsIgnoreCase(engine)) {
+      throw new IllegalArgumentException("Invalid ENGINE value '" + engine
+          + "' for database '" + dbName + "'");
+    }
+  }
+
   private DbType getSupportedDbType(String dbName) {
+    validateEngineMetadata(dbName);
     DbType type = DbTool.getDbType(databaseDirectory, dbName);
     if (type == DbType.LevelDB) {
       Arch.throwIfUnsupportedArm64Exception("LevelDB database '" + dbName + "'");
