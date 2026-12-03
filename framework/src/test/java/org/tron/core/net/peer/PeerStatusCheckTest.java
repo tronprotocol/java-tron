@@ -1,14 +1,12 @@
 package org.tron.core.net.peer;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.spy;
-
 import io.netty.channel.ChannelHandlerContext;
 import java.net.InetSocketAddress;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.tron.common.BaseMethodTest;
+import org.tron.common.utils.PeerManagerStateResetter;
 import org.tron.common.utils.ReflectUtils;
 import org.tron.core.capsule.BlockCapsule.BlockId;
 import org.tron.core.config.Parameter.NetConstants;
@@ -31,6 +29,11 @@ public class PeerStatusCheckTest extends BaseMethodTest {
     service = context.getBean(PeerStatusCheck.class);
   }
 
+  @Override
+  protected void beforeDestroy() {
+    PeerManagerStateResetter.reset();
+  }
+
   @Test
   public void testCheck() {
     int maxConnection = 30;
@@ -39,11 +42,16 @@ public class PeerStatusCheckTest extends BaseMethodTest {
 
     for (int i = 0; i < maxConnection; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
+      Channel c1 = new Channel() {
+        @Override
+        public void send(byte[] data) {
+          // Peer-status tests do not perform socket I/O.
+        }
+      };
       ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
       ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
+      ReflectUtils.setFieldValue(c1, "ctx",
+          Mockito.mock(ChannelHandlerContext.class, Mockito.withSettings().stubOnly()));
 
       PeerManager.add(context, c1).setHelloMessageReceive(Mockito.mock(HelloMessage.class));
     }
