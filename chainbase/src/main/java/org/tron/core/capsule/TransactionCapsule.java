@@ -117,7 +117,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   @Setter
   private long order;
   private byte[] ownerAddress;
-  private Sha256Hash id;
+  private volatile Sha256Hash id;
 
   @Getter
   @Setter
@@ -685,10 +685,17 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   }
 
   public Sha256Hash getTransactionId() {
-    if (this.id == null) {
-      this.id = getRawHash();
+    Sha256Hash cachedId = this.id;
+    if (cachedId != null) {
+      return cachedId;
     }
-    return this.id;
+    // Serialize cache population with raw_data replacement.
+    synchronized (this) {
+      if (this.id == null) {
+        this.id = getRawHash();
+      }
+      return this.id;
+    }
   }
 
   private synchronized void setRawData(Transaction.raw rawData) {
