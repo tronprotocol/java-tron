@@ -147,6 +147,7 @@ import org.tron.core.metrics.MetricsUtil;
 import org.tron.core.service.MortgageService;
 import org.tron.core.service.RewardViCalService;
 import org.tron.core.services.event.exception.EventException;
+import org.tron.core.services.jsonrpc.JsonRpcApiUtil;
 import org.tron.core.store.AccountAssetStore;
 import org.tron.core.store.AccountIdIndexStore;
 import org.tron.core.store.AccountIndexStore;
@@ -2347,7 +2348,9 @@ public class Manager {
       if (transactionCapsuleList.size() == transactionInfoList.getTransactionInfoCount()) {
         long cumulativeEnergyUsed = 0;
         long cumulativeLogCount = 0;
-        long energyUnitPrice = chainBaseManager.getDynamicPropertiesStore().getEnergyFee();
+        String energyPriceHistory = getDynamicPropertiesStore().getEnergyPriceHistory();
+        long energyUnitPrice = JsonRpcApiUtil.parseEnergyFee(newBlock.getTimeStamp(),
+            energyPriceHistory);
 
         for (int i = 0; i < transactionCapsuleList.size(); i++) {
           TransactionInfo transactionInfo = transactionInfoList.getTransactionInfo(i);
