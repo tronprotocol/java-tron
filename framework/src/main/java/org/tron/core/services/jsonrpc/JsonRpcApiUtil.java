@@ -4,10 +4,15 @@ import com.google.common.base.Throwables;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
+import com.googlecode.jsonrpc4j.JsonRpcMethod;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -66,6 +71,21 @@ public class JsonRpcApiUtil {
   public static final String TX_INDEX_ERROR = "invalid index value";
 
   private static final SecureRandom random = new SecureRandom();
+
+  /** Returns the RPC names and Java aliases exposed by the API interface. */
+  public static Set<String> collectMethodNames(Class<?> serviceInterface) {
+    Set<String> names = new HashSet<>();
+    for (Method method : serviceInterface.getMethods()) {
+      JsonRpcMethod annotation = method.getAnnotation(JsonRpcMethod.class);
+      if (annotation == null || !annotation.required()) {
+        names.add(method.getName());
+      }
+      if (annotation != null) {
+        names.add(annotation.value());
+      }
+    }
+    return Collections.unmodifiableSet(names);
+  }
 
   public static byte[] convertToTronAddress(byte[] address) {
     byte[] newAddress = new byte[21];

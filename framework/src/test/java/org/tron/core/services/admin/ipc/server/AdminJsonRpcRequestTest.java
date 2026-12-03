@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
+import com.google.common.base.Strings;
 import com.googlecode.jsonrpc4j.JsonRpcInterceptor;
+import com.googlecode.jsonrpc4j.ReflectionUtil;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -14,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Map;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -186,7 +189,9 @@ public class AdminJsonRpcRequestTest {
       String request = "{\"jsonrpc\":\"2.0\",\"method\":\"" + method[0]
           + "\",\"params\":" + method[1];
       assertError(sender.send(request + ",\"id\":7}"), -32601, "7");
+      assertMethodNotCached(method[0]);
       Assert.assertEquals("", sender.send(request + "}"));
+      assertMethodNotCached(method[0]);
       Mockito.verifyNoInteractions(adminJsonRpc);
 
       String canonical = request.replace("\"method\":\"", "\"method\":\"admin_");
@@ -195,6 +200,22 @@ public class AdminJsonRpcRequestTest {
       Assert.assertFalse(response.has("error"));
       Mockito.clearInvocations(adminJsonRpc);
     }
+  }
+
+  @Test
+  public void unknownMethodsDoNotPopulateReflectionCache() throws Exception {
+    for (int i = 0; i < 8; i++) {
+      String method = "admin_unknown_" + i + "_" + Strings.repeat("x", 8192);
+      String request = REQUEST.replace("admin_addPeer", method);
+      for (String id : new String[] {"7", "\"request\""}) {
+        assertError(sender.send(request + ",\"id\":" + id + "}"), -32601, id);
+        assertMethodNotCached(method);
+      }
+      String notificationMethod = method + "_notification";
+      Assert.assertEquals("", sender.send(request.replace(method, notificationMethod) + "}"));
+      assertMethodNotCached(notificationMethod);
+    }
+    Mockito.verifyNoInteractions(adminJsonRpc);
   }
 
   @Test
@@ -238,6 +259,7 @@ public class AdminJsonRpcRequestTest {
   @Test
   public void unknownMethodNotificationHasNoResponse() throws Exception {
     Assert.assertEquals("", sender.send(REQUEST.replace("admin_addPeer", "admin_missing") + "}"));
+    assertMethodNotCached("admin_missing");
     Mockito.verifyNoInteractions(adminJsonRpc);
   }
 
@@ -419,6 +441,14 @@ public class AdminJsonRpcRequestTest {
     assertId(id, response.get("id"));
     Assert.assertFalse(response.has("result"));
     return response;
+  }
+
+  private void assertMethodNotCached(String method) {
+    Map<?, ?> methodCache = (Map<?, ?>)
+        ReflectionTestUtils.getField(ReflectionUtil.class, "methodCache");
+    Assert.assertNotNull(methodCache);
+    Assert.assertFalse("Rejected methods must not enter jsonrpc4j's static cache",
+        methodCache.containsKey(AdminJsonRpc.class.getName() + "::" + method));
   }
 
   private JsonNode parse(String body) throws Exception {

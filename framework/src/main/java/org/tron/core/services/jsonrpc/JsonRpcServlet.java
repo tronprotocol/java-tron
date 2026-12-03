@@ -13,7 +13,6 @@ import com.google.common.base.Utf8;
 import com.google.common.primitives.Bytes;
 import com.googlecode.jsonrpc4j.ErrorResolver.JsonError;
 import com.googlecode.jsonrpc4j.JsonRpcInterceptor;
-import com.googlecode.jsonrpc4j.JsonRpcMethod;
 import com.googlecode.jsonrpc4j.JsonRpcServer;
 import com.googlecode.jsonrpc4j.ProxyUtil;
 import java.io.ByteArrayInputStream;
@@ -21,9 +20,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Set;
 import javax.servlet.ServletConfig;
 import javax.servlet.ServletException;
@@ -72,21 +69,7 @@ public class JsonRpcServlet extends RateLimiterServlet {
   @VisibleForTesting
   void setRpcServer(JsonRpcServer rpcServer, Class<?> serviceInterface) {
     this.rpcServer = rpcServer;
-    this.methodNames = collectMethodNames(serviceInterface);
-  }
-
-  private static Set<String> collectMethodNames(Class<?> serviceInterface) {
-    Set<String> names = new HashSet<>();
-    for (Method method : serviceInterface.getMethods()) {
-      JsonRpcMethod annotation = method.getAnnotation(JsonRpcMethod.class);
-      if (annotation == null || !annotation.required()) {
-        names.add(method.getName());
-      }
-      if (annotation != null) {
-        names.add(annotation.value());
-      }
-    }
-    return Collections.unmodifiableSet(names);
+    this.methodNames = JsonRpcApiUtil.collectMethodNames(serviceInterface);
   }
 
   @Override

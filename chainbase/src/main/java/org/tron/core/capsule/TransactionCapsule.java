@@ -117,7 +117,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   @Setter
   private long order;
   private byte[] ownerAddress;
-  private Sha256Hash id;
+  private volatile Sha256Hash id;
 
   @Getter
   @Setter
@@ -586,11 +586,12 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     return Sha256Hash.of(this.transaction.getRawData().toByteArray());
   }
 
-  public void sign(byte[] privateKey) {
+  public synchronized void sign(byte[] privateKey) {
     SignInterface cryptoEngine = SignUtils.fromPrivate(privateKey);
     ByteString sig = ByteString.copyFrom(cryptoEngine.Base64toBytes(cryptoEngine
         .signHash(getTransactionId().getBytes())));
     this.transaction = this.transaction.toBuilder().addSignature(sig).build();
+    this.isVerified = false;
   }
 
   private static void checkPermission(int permissionId, Permission permission, Transaction.Contract contract) throws PermissionException {
@@ -684,16 +685,24 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   }
 
   public Sha256Hash getTransactionId() {
-    if (this.id == null) {
-      this.id = getRawHash();
+    Sha256Hash cachedId = this.id;
+    if (cachedId != null) {
+      return cachedId;
     }
-    return this.id;
+    // Serialize cache population with raw_data replacement.
+    synchronized (this) {
+      if (this.id == null) {
+        this.id = getRawHash();
+      }
+      return this.id;
+    }
   }
 
-  private void setRawData(Transaction.raw rawData) {
+  private synchronized void setRawData(Transaction.raw rawData) {
     this.transaction = this.transaction.toBuilder().setRawData(rawData).build();
-    // invalidate trxId
+    // Cached identity and verification are bound to raw_data.
     this.id = null;
+    this.isVerified = false;
   }
 
   @Override

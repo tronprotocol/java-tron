@@ -11,7 +11,9 @@ import com.googlecode.jsonrpc4j.ErrorResolver.JsonError;
 import com.googlecode.jsonrpc4j.JsonRpcBasicServer;
 import com.googlecode.jsonrpc4j.JsonRpcInterceptor;
 import java.io.IOException;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.tron.core.services.jsonrpc.JsonRpcApiUtil;
 import org.tron.core.services.jsonrpc.JsonRpcErrorResolver;
 import org.tron.core.services.jsonrpc.JsonRpcMapper;
 import org.tron.core.services.jsonrpc.JsonRpcRequestValidator;
@@ -25,6 +27,7 @@ import org.tron.core.services.jsonrpc.JsonRpcRequestValidator;
 public final class AdminJsonRpcRequestHandler extends JsonRpcBasicServer {
 
   private static final ObjectMapper OBJECT_MAPPER = JsonRpcMapper.create();
+  private final Set<String> methodNames = JsonRpcApiUtil.collectMethodNames(AdminJsonRpc.class);
 
   public AdminJsonRpcRequestHandler(AdminJsonRpc adminJsonRpc) {
     super(OBJECT_MAPPER, adminJsonRpc, AdminJsonRpc.class);
@@ -75,6 +78,10 @@ public final class AdminJsonRpcRequestHandler extends JsonRpcBasicServer {
 
   private JsonNode dispatch(ObjectNode request, JsonNode id) {
     boolean notification = !request.has("id");
+    // jsonrpc4j permanently caches unknown method names, including notifications.
+    if (!methodNames.contains(request.get("method").asText())) {
+      return notification ? null : errorResponse(JsonError.METHOD_NOT_FOUND, id);
+    }
     try {
       for (JsonRpcInterceptor interceptor : getInterceptorList()) {
         interceptor.preHandleJson(request);

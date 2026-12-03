@@ -1,12 +1,12 @@
 package org.tron.core.net.services;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.spy;
 
 import io.netty.channel.ChannelHandlerContext;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -17,8 +17,10 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationContext;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
+import org.tron.common.utils.PeerManagerStateResetter;
 import org.tron.common.utils.ReflectUtils;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.config.args.Args;
@@ -47,7 +49,7 @@ public class ResilienceServiceTest extends BaseTest {
 
   @After
   public void clearPeers() {
-    closePeer();
+    PeerManagerStateResetter.reset();
   }
 
   @Test
@@ -60,12 +62,7 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < maxConnection + 1; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, false);
       PeerManager.add(ctx, c1);
     }
     for (PeerConnection peer : PeerManager.getPeers()
@@ -113,11 +110,7 @@ public class ResilienceServiceTest extends BaseTest {
     // Create maxConnection + 1 peers (triggers disconnectRandom)
     for (int i = 0; i < maxConnection + 1; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("202.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
+      Channel c1 = createChannel(inetSocketAddress, false);
       PeerManager.add(ctx, c1);
     }
 
@@ -163,13 +156,7 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < 9; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "outbound", true);
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, true);
       PeerManager.add(ctx, c1);
     }
     for (PeerConnection peer : PeerManager.getPeers()) {
@@ -220,14 +207,8 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < addSize; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
       // 1 ~ 3 is active, 4 ~ 26 is not active
-      ReflectUtils.setFieldValue(c1, "outbound", i <= 2);
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, i <= 2);
       PeerManager.add(ctx, c1);
     }
     PeerManager.getPeers().get(10).setNeedSyncFromUs(false);
@@ -387,6 +368,41 @@ public class ResilienceServiceTest extends BaseTest {
     } finally {
       isolatedService.close();
     }
+  }
+
+  @Test
+  public void testClearPeersRemovesDisconnectedPeersAndResetsCounters() {
+    ApplicationContext ctx = (ApplicationContext) ReflectUtils.getFieldObject(p2pEventHandler,
+        "ctx");
+    Channel outbound = createChannel(new InetSocketAddress("203.0.113.1", 10001), true);
+    PeerManager.add(ctx, outbound);
+    PeerManager.add(ctx, createChannel(new InetSocketAddress("203.0.113.2", 10001), false));
+    outbound.markDisconnected();
+    Assert.assertEquals(1, PeerManager.getPeers().size());
+    Assert.assertEquals(1, PeerManager.getActivePeersCount().get());
+    Assert.assertEquals(1, PeerManager.getPassivePeersCount().get());
+
+    clearPeers();
+
+    Assert.assertEquals(Collections.emptyList(),
+        ReflectionTestUtils.getField(PeerManager.class, "peers"));
+    Assert.assertEquals(0, PeerManager.getActivePeersCount().get());
+    Assert.assertEquals(0, PeerManager.getPassivePeersCount().get());
+  }
+
+  private Channel createChannel(InetSocketAddress address, boolean outbound) {
+    Channel channel = new Channel() {
+      @Override
+      public void send(byte[] data) {
+        // Peer-selection tests do not perform socket I/O.
+      }
+    };
+    ReflectUtils.setFieldValue(channel, "inetSocketAddress", address);
+    ReflectUtils.setFieldValue(channel, "inetAddress", address.getAddress());
+    ReflectUtils.setFieldValue(channel, "outbound", outbound);
+    ReflectUtils.setFieldValue(channel, "ctx",
+        Mockito.mock(ChannelHandlerContext.class, Mockito.withSettings().stubOnly()));
+    return channel;
   }
 
   private ResilienceService isolatedService(List<PeerConnection> peers, long stalledMillis) {

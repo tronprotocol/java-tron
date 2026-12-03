@@ -8,25 +8,33 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import java.math.BigInteger;
 import java.security.SignatureException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.crypto.ECKey;
+import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.utils.ByteUtil;
+import org.tron.common.utils.Sha256Hash;
 import org.tron.common.utils.StringUtil;
 import org.tron.core.Wallet;
 import org.tron.core.config.args.Args;
@@ -42,6 +50,7 @@ import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.Protocol.Transaction.Result;
 import org.tron.protos.Protocol.Transaction.Result.contractResult;
 import org.tron.protos.Protocol.Transaction.raw;
+import org.tron.protos.contract.BalanceContract.TransferContract;
 
 @Slf4j
 public class TransactionCapsuleTest extends BaseTest {
@@ -241,20 +250,164 @@ public class TransactionCapsuleTest extends BaseTest {
   }
 
   @Test
+  public void shouldInvalidateVerificationCacheWhenRawDataChanges() throws Exception {
+    List<Consumer<TransactionCapsule>> changes = Arrays.asList(
+        capsule -> capsule.setReference(1L, new byte[32]),
+        capsule -> capsule.setExpiration(2000L),
+        TransactionCapsule::setTimestamp,
+        capsule -> capsule.setTimestamp(2L),
+        capsule -> capsule.setFeeLimit(2L));
+    for (Consumer<TransactionCapsule> change : changes) {
+      assertRawDataChangeInvalidatesSignature(change);
+    }
+  }
+
+  private void assertRawDataChangeInvalidatesSignature(Consumer<TransactionCapsule> change)
+      throws Exception {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule capsule = new TransactionCapsule(createTransferTransaction(key));
+    capsule.sign(key.getPrivKeyBytes());
+    Assert.assertTrue(capsule.validateSignature(dbManager.getAccountStore(),
+        dbManager.getDynamicPropertiesStore()));
+    Assert.assertTrue(capsule.isVerified());
+    Sha256Hash originalId = capsule.getTransactionId();
+    List<ByteString> originalSignatures = capsule.getInstance().getSignatureList();
+
+    change.accept(capsule);
+
+    Assert.assertNotEquals(originalId, capsule.getTransactionId());
+    Assert.assertEquals(originalSignatures, capsule.getInstance().getSignatureList());
+    Assert.assertFalse(capsule.isVerified());
+    Assert.assertThrows(ValidateSignatureException.class,
+        () -> capsule.validateSignature(dbManager.getAccountStore(),
+            dbManager.getDynamicPropertiesStore()));
+    Assert.assertFalse(capsule.isVerified());
+  }
+
+  @Test
+  public void shouldInvalidateVerificationCacheWhenSignatureIsAppended() throws Exception {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule capsule = new TransactionCapsule(createTransferTransaction(key));
+    capsule.sign(key.getPrivKeyBytes());
+    Assert.assertTrue(capsule.validateSignature(dbManager.getAccountStore(),
+        dbManager.getDynamicPropertiesStore()));
+    Assert.assertTrue(capsule.isVerified());
+    Sha256Hash originalId = capsule.getTransactionId();
+    ByteString originalSignature = capsule.getInstance().getSignature(0);
+
+    capsule.sign(key.getPrivKeyBytes());
+
+    Assert.assertEquals(originalId, capsule.getTransactionId());
+    Assert.assertEquals(2, capsule.getInstance().getSignatureCount());
+    Assert.assertEquals(originalSignature, capsule.getInstance().getSignature(0));
+    Assert.assertFalse(capsule.isVerified());
+    Assert.assertThrows(ValidateSignatureException.class,
+        () -> capsule.validateSignature(dbManager.getAccountStore(),
+            dbManager.getDynamicPropertiesStore()));
+    Assert.assertFalse(capsule.isVerified());
+  }
+
+  @Test
   public void shouldInvalidateVerificationCacheAfterInFlightValidation() throws Exception {
+    assertMutationInvalidatesVerificationAfterInFlightValidation(
+        capsule -> capsule.setVerified(false));
+  }
+
+  @Test
+  public void shouldInvalidateVerificationCacheWhenFeeLimitChangesDuringValidation()
+      throws Exception {
+    TransactionCapsule capsule = assertMutationInvalidatesVerificationAfterInFlightValidation(
+        transaction -> transaction.setFeeLimit(2L));
+
+    Assert.assertEquals(2L, capsule.getFeeLimit());
+    Assert.assertThrows(ValidateSignatureException.class,
+        () -> capsule.validateSignature(dbManager.getAccountStore(),
+            dbManager.getDynamicPropertiesStore()));
+    Assert.assertFalse(capsule.isVerified());
+  }
+
+  @Test
+  public void shouldInvalidateVerificationCacheWhenSigningDuringValidation() throws Exception {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule capsule = assertMutationInvalidatesVerificationAfterInFlightValidation(
+        transaction -> transaction.sign(key.getPrivKeyBytes()));
+
+    Assert.assertEquals(2, capsule.getInstance().getSignatureCount());
+    Assert.assertThrows(ValidateSignatureException.class,
+        () -> capsule.validateSignature(dbManager.getAccountStore(),
+            dbManager.getDynamicPropertiesStore()));
+    Assert.assertFalse(capsule.isVerified());
+  }
+
+  @Test
+  public void shouldKeepTransactionIdConsistentWhenRawDataChangesDuringHashing() throws Exception {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule signed = new TransactionCapsule(createTransferTransaction(key));
+    signed.sign(key.getPrivKeyBytes());
+    Sha256Hash originalId = signed.getTransactionId();
+    byte[] originalRawData = signed.getInstance().getRawData().toByteArray();
+    // A fresh capsule retains the signatures but starts with an empty ID cache.
+    TransactionCapsule capsule = new TransactionCapsule(signed.getInstance());
+    CountDownLatch hashComputed = new CountDownLatch(1);
+    CountDownLatch continueHash = new CountDownLatch(1);
+    CountDownLatch mutationStarted = new CountDownLatch(1);
+    ExecutorService workers = ExecutorServiceManager.newFixedThreadPool("transaction-id-test", 2);
+    try {
+      Future<Sha256Hash> calculation = workers.submit(() -> {
+        try (MockedStatic<Sha256Hash> hashes =
+            Mockito.mockStatic(Sha256Hash.class, Mockito.CALLS_REAL_METHODS)) {
+          hashes.when(() -> Sha256Hash.of(originalRawData)).thenAnswer(invocation -> {
+            Sha256Hash hash = (Sha256Hash) invocation.callRealMethod();
+            hashComputed.countDown();
+            Assert.assertTrue(continueHash.await(5, TimeUnit.SECONDS));
+            return hash;
+          });
+          return capsule.getTransactionId();
+        }
+      });
+      Assert.assertTrue(hashComputed.await(5, TimeUnit.SECONDS));
+      Future<?> mutation = workers.submit(() -> {
+        mutationStarted.countDown();
+        capsule.setFeeLimit(2L);
+      });
+      Assert.assertTrue(mutationStarted.await(5, TimeUnit.SECONDS));
+      boolean mutationCompletedDuringHash;
+      try {
+        mutation.get(100, TimeUnit.MILLISECONDS);
+        mutationCompletedDuringHash = true;
+      } catch (TimeoutException expected) {
+        mutationCompletedDuringHash = false;
+      }
+
+      continueHash.countDown();
+      Assert.assertEquals(originalId, calculation.get(5, TimeUnit.SECONDS));
+      mutation.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(2L, capsule.getFeeLimit());
+      Sha256Hash updatedId = Sha256Hash.of(capsule.getInstance().getRawData().toByteArray());
+      Assert.assertNotEquals(originalId, updatedId);
+      Assert.assertEquals(updatedId, capsule.getTransactionId());
+      Assert.assertFalse(capsule.isVerified());
+      Assert.assertThrows(ValidateSignatureException.class,
+          () -> capsule.validateSignature(dbManager.getAccountStore(),
+              dbManager.getDynamicPropertiesStore()));
+      Assert.assertFalse(capsule.isVerified());
+      Assert.assertFalse(mutationCompletedDuringHash);
+    } finally {
+      continueHash.countDown();
+      ExecutorServiceManager.shutdownAndAwaitTermination(workers, "transaction-id-test");
+    }
+  }
+
+  @Test
+  public void shouldReadCachedTransactionIdWhileSignatureValidationIsInProgress() throws Exception {
     CountDownLatch validationStarted = new CountDownLatch(1);
     CountDownLatch continueValidation = new CountDownLatch(1);
-    CountDownLatch invalidationCompleted = new CountDownLatch(1);
-    AtomicReference<Throwable> failure = new AtomicReference<>();
-    Transaction transaction = Transaction.newBuilder()
-        .setRawData(raw.newBuilder()
-            .addContract(Transaction.Contract.newBuilder()
-                .setType(ContractType.TransferContract)))
-        .build();
-    TransactionCapsule capsule = new TransactionCapsule(transaction) {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule capsule = new TransactionCapsule(createTransferTransaction(key)) {
       @Override
       public boolean validatePubSignature(AccountStore accountStore,
           DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
+        boolean valid = super.validatePubSignature(accountStore, dynamicPropertiesStore);
         validationStarted.countDown();
         try {
           if (!continueValidation.await(5, TimeUnit.SECONDS)) {
@@ -264,40 +417,85 @@ public class TransactionCapsuleTest extends BaseTest {
           Thread.currentThread().interrupt();
           throw new ValidateSignatureException("validation interrupted");
         }
-        return true;
+        return valid;
       }
     };
-
-    Thread validationThread = new Thread(() -> {
-      try {
-        capsule.validateSignature(null, null);
-      } catch (Throwable t) {
-        failure.set(t);
-      }
-    });
-    Thread invalidationThread = new Thread(() -> {
-      capsule.setVerified(false);
-      invalidationCompleted.countDown();
-    });
-
+    capsule.sign(key.getPrivKeyBytes());
+    Sha256Hash cachedId = capsule.getTransactionId();
+    ExecutorService workers = ExecutorServiceManager.newFixedThreadPool("cached-transaction-id", 2);
     try {
-      validationThread.start();
+      Future<Boolean> validation = workers.submit(() -> capsule.validateSignature(
+          dbManager.getAccountStore(), dbManager.getDynamicPropertiesStore()));
       Assert.assertTrue(validationStarted.await(5, TimeUnit.SECONDS));
-      invalidationThread.start();
-      Assert.assertFalse(invalidationCompleted.await(100, TimeUnit.MILLISECONDS));
+      Future<Sha256Hash> read = workers.submit(capsule::getTransactionId);
+      Assert.assertEquals(cachedId, read.get(1, TimeUnit.SECONDS));
 
       continueValidation.countDown();
-      validationThread.join(TimeUnit.SECONDS.toMillis(5));
-      invalidationThread.join(TimeUnit.SECONDS.toMillis(5));
-
-      Assert.assertFalse(validationThread.isAlive());
-      Assert.assertFalse(invalidationThread.isAlive());
-      Assert.assertNull(failure.get());
-      Assert.assertFalse(capsule.isVerified());
+      Assert.assertTrue(validation.get(5, TimeUnit.SECONDS));
+      Assert.assertTrue(capsule.isVerified());
     } finally {
       continueValidation.countDown();
-      validationThread.interrupt();
-      invalidationThread.interrupt();
+      ExecutorServiceManager.shutdownAndAwaitTermination(workers, "cached-transaction-id");
+    }
+  }
+
+  private Transaction createTransferTransaction(ECKey key) {
+    TransferContract transfer = TransferContract.newBuilder()
+        .setOwnerAddress(ByteString.copyFrom(key.getAddress()))
+        .setToAddress(ByteString.copyFrom(key.getAddress()))
+        .setAmount(1L)
+        .build();
+    return Transaction.newBuilder()
+        .setRawData(raw.newBuilder().setTimestamp(1L).setExpiration(1000L).setFeeLimit(1L)
+            .addContract(Transaction.Contract.newBuilder().setType(ContractType.TransferContract)
+                .setParameter(Any.pack(transfer))))
+        .build();
+  }
+
+  private TransactionCapsule assertMutationInvalidatesVerificationAfterInFlightValidation(
+      Consumer<TransactionCapsule> mutation) throws Exception {
+    CountDownLatch validationStarted = new CountDownLatch(1);
+    CountDownLatch continueValidation = new CountDownLatch(1);
+    CountDownLatch mutationStarted = new CountDownLatch(1);
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransactionCapsule capsule = new TransactionCapsule(createTransferTransaction(key)) {
+      @Override
+      public boolean validatePubSignature(AccountStore accountStore,
+          DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
+        boolean valid = super.validatePubSignature(accountStore, dynamicPropertiesStore);
+        validationStarted.countDown();
+        try {
+          if (!continueValidation.await(5, TimeUnit.SECONDS)) {
+            throw new ValidateSignatureException("timed out waiting to continue validation");
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new ValidateSignatureException("validation interrupted");
+        }
+        return valid;
+      }
+    };
+    capsule.sign(key.getPrivKeyBytes());
+    ExecutorService workers = ExecutorServiceManager.newFixedThreadPool("signature-cache-test", 2);
+    try {
+      Future<Boolean> validation = workers.submit(() -> capsule.validateSignature(
+          dbManager.getAccountStore(), dbManager.getDynamicPropertiesStore()));
+      Assert.assertTrue(validationStarted.await(5, TimeUnit.SECONDS));
+      Future<?> change = workers.submit(() -> {
+        mutationStarted.countDown();
+        mutation.accept(capsule);
+      });
+      Assert.assertTrue(mutationStarted.await(5, TimeUnit.SECONDS));
+      Assert.assertThrows(TimeoutException.class, () -> change.get(100, TimeUnit.MILLISECONDS));
+
+      continueValidation.countDown();
+      Assert.assertTrue(validation.get(5, TimeUnit.SECONDS));
+      change.get(5, TimeUnit.SECONDS);
+      Assert.assertFalse(capsule.isVerified());
+      return capsule;
+    } finally {
+      continueValidation.countDown();
+      ExecutorServiceManager.shutdownAndAwaitTermination(workers, "signature-cache-test");
     }
   }
 }
