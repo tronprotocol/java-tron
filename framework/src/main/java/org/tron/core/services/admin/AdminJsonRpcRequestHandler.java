@@ -10,13 +10,10 @@ import com.google.common.primitives.Bytes;
 import com.googlecode.jsonrpc4j.ErrorResolver.JsonError;
 import com.googlecode.jsonrpc4j.JsonRpcBasicServer;
 import com.googlecode.jsonrpc4j.JsonRpcInterceptor;
-import com.googlecode.jsonrpc4j.JsonRpcMethod;
 import java.io.IOException;
-import java.lang.reflect.Method;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.tron.core.services.jsonrpc.JsonRpcApiUtil;
 import org.tron.core.services.jsonrpc.JsonRpcErrorResolver;
 import org.tron.core.services.jsonrpc.JsonRpcMapper;
 import org.tron.core.services.jsonrpc.JsonRpcRequestValidator;
@@ -30,26 +27,12 @@ import org.tron.core.services.jsonrpc.JsonRpcRequestValidator;
 public final class AdminJsonRpcRequestHandler extends JsonRpcBasicServer {
 
   private static final ObjectMapper OBJECT_MAPPER = JsonRpcMapper.create();
-  private final Set<String> methodNames = collectMethodNames();
+  private final Set<String> methodNames = JsonRpcApiUtil.collectMethodNames(AdminJsonRpc.class);
 
   public AdminJsonRpcRequestHandler(AdminJsonRpc adminJsonRpc) {
     super(OBJECT_MAPPER, adminJsonRpc, AdminJsonRpc.class);
     setErrorResolver(JsonRpcErrorResolver.INSTANCE);
     setShouldLogInvocationErrors(false);
-  }
-
-  private Set<String> collectMethodNames() {
-    Set<String> names = new HashSet<>();
-    for (Method method : AdminJsonRpc.class.getMethods()) {
-      JsonRpcMethod annotation = method.getAnnotation(JsonRpcMethod.class);
-      if (annotation == null || !annotation.required()) {
-        names.add(method.getName());
-      }
-      if (annotation != null) {
-        names.add(annotation.value());
-      }
-    }
-    return Collections.unmodifiableSet(names);
   }
 
   /** Parses the complete input before dispatch, returning an empty body for valid notifications. */
