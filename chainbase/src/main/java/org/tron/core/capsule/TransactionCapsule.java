@@ -591,6 +591,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     ByteString sig = ByteString.copyFrom(cryptoEngine.Base64toBytes(cryptoEngine
         .signHash(getTransactionId().getBytes())));
     this.transaction = this.transaction.toBuilder().addSignature(sig).build();
+    this.isVerified = false;
   }
 
   private static void checkPermission(int permissionId, Permission permission, Transaction.Contract contract) throws PermissionException {
@@ -692,9 +693,9 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
 
   private void setRawData(Transaction.raw rawData) {
     this.transaction = this.transaction.toBuilder().setRawData(rawData).build();
-    // invalidate trxId
+    // Cached identity and verification are bound to raw_data.
     this.id = null;
-    setVerified(false);
+    this.isVerified = false;
   }
 
   @Override
