@@ -3,6 +3,7 @@ package org.tron.core.services.http.servlets;
 import static org.apache.commons.lang3.StringUtils.EMPTY;
 import static org.tron.common.utils.Commons.decodeFromBase58Check;
 
+import com.google.common.collect.ImmutableSet;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.GeneratedMessageV3;
@@ -12,6 +13,7 @@ import com.google.protobuf.ProtocolStringList;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Constructor;
 import java.math.BigDecimal;
 import java.nio.charset.Charset;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -28,7 +31,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.encoders.Hex;
+import org.eclipse.jetty.http.BadMessageException;
 import org.eclipse.jetty.http.HttpMethod;
+import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.http.MimeTypes;
 import org.eclipse.jetty.server.handler.ContextHandler;
 import org.eclipse.jetty.util.MultiMap;
@@ -52,10 +57,15 @@ import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.db.TransactionTrace;
+import org.tron.core.exception.BadItemException;
+import org.tron.core.exception.ContractExeException;
 import org.tron.core.exception.ContractSizeNotEqualToOneException;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.exception.InvalidHttpParameterException;
+import org.tron.core.exception.ItemNotFoundException;
 import org.tron.core.exception.MaintenanceUnavailableException;
+import org.tron.core.exception.NonUniqueObjectException;
+import org.tron.core.exception.ZksnarkException;
 import org.tron.core.services.http.servlets.JsonFormat.ParseException;
 import org.tron.json.JSON;
 import org.tron.json.JSONArray;
@@ -76,15 +86,31 @@ public class Util {
   private static final String INTERNAL_SERVER_ERROR = "internal server error";
   public static final String RATE_LIMITER_ERROR_MSG = "lack of computing resources";
   static final String INVALID_ADDRESS_MSG = "INVALID address";
+  static final String UNSUPPORTED_CHARSET_MSG = "unsupported charset in Content-Type";
 
   public static final String EVENTS_DEPRECATED_MSG =
       "'events' field is deprecated and no longer supported";
+
+  private static final Set<Class<?>> BUSINESS_ERROR_TYPES = ImmutableSet.of(
+      ParseException.class,
+      ContractValidateException.class,
+      ContractSizeNotEqualToOneException.class,
+      MaintenanceUnavailableException.class,
+      InvalidHttpParameterException.class,
+      NonUniqueObjectException.class,
+      ItemNotFoundException.class,
+      BadItemException.class,
+      ZksnarkException.class,
+      ContractExeException.class,
+      IllegalArgumentException.class,
+      IllegalStateException.class);
 
   public static final String PERMISSION_ID = "Permission_id";
   private static final String INVALID_PERMISSION_ID =
       "invalid " + PERMISSION_ID + ": expect a 32-bit integer";
   private static final int MAX_JSON_INTEGER_VALUE_LENGTH = 64;
   private static final String INVALID_JSON_BODY = "INVALID JSON body";
+  private static final String INVALID_FORM_BODY = "INVALID form body";
   public static final String VISIBLE = "visible";
   public static final String INT64_AS_STRING_PARAM = "int64_as_string";
   public static final String TRANSACTION = "transaction";
@@ -140,21 +166,19 @@ public class Util {
     if (e == null) {
       return INTERNAL_SERVER_ERROR;
     }
-
     Class<?> type = e.getClass();
-    if (type == IllegalArgumentException.class) {
-      return EVENTS_DEPRECATED_MSG.equals(e.getMessage())
-          ? EVENTS_DEPRECATED_MSG : INTERNAL_SERVER_ERROR;
+    if (type == BadMessageException.class
+        && ((BadMessageException) e).getCode() == HttpStatus.PAYLOAD_TOO_LARGE_413) {
+      return bodySizeTooBigMessage();
     }
-    if (type == ParseException.class
-        || type == ContractValidateException.class
-        || type == ContractSizeNotEqualToOneException.class
-        || type == MaintenanceUnavailableException.class
-        || type == InvalidHttpParameterException.class) {
-      String message = e.getMessage();
-      return StringUtils.isBlank(message) ? INTERNAL_SERVER_ERROR : message;
+    if (type == UnsupportedEncodingException.class) {
+      return UNSUPPORTED_CHARSET_MSG;
     }
-    return INTERNAL_SERVER_ERROR;
+    String message = e.getMessage();
+    if (StringUtils.isBlank(message)) {
+      return INTERNAL_SERVER_ERROR;
+    }
+    return BUSINESS_ERROR_TYPES.contains(type) ? message : INTERNAL_SERVER_ERROR;
   }
 
   public static String printBlockList(BlockList list, boolean selfType) {
@@ -333,10 +357,23 @@ public class Util {
    */
   public static Transaction packTransaction(String strTransaction, boolean selfType)
       throws ContractSizeNotEqualToOneException, ParseException {
-    JSONObject jsonTransaction = JSON.parseObject(strTransaction);
-    JSONObject rawData = jsonTransaction.getJSONObject("raw_data");
+    JSONObject jsonTransaction = parseJsonBody(strTransaction);
+    JSONObject rawData;
+    JSONArray rawContractArray;
+    try {
+      rawData = jsonTransaction.getJSONObject("raw_data");
+      if (rawData == null) {
+        throw new InvalidHttpParameterException("Field 'raw_data' is missing");
+      }
+      rawContractArray = rawData.getJSONArray("contract");
+      if (rawContractArray == null) {
+        throw new InvalidHttpParameterException("Field 'contract' is missing");
+      }
+    } catch (JSONException e) {
+      throw new InvalidHttpParameterException(
+          e.getCause() == null ? e.getMessage() : INVALID_JSON_BODY, e);
+    }
     JSONArray contracts = new JSONArray();
-    JSONArray rawContractArray = rawData.getJSONArray("contract");
     if (rawContractArray.size() > 1) {
       throw new ContractSizeNotEqualToOneException(String.format(
           ActuatorConstant.CONTRACT_SIZE_NOT_EQUAL_TO_ONE, rawContractArray.size()));
@@ -389,12 +426,15 @@ public class Util {
   }
 
   @Deprecated
-  public static void checkBodySize(String body) throws Exception {
+  public static void checkBodySize(String body) {
     CommonParameter parameter = Args.getInstance();
     if (body.getBytes().length > parameter.getHttpMaxMessageSize()) {
-      throw new Exception("body size is too big, the limit is "
-          + parameter.getHttpMaxMessageSize());
+      throw new InvalidHttpParameterException(bodySizeTooBigMessage());
     }
+  }
+
+  private static String bodySizeTooBigMessage() {
+    return "body size is too big, the limit is " + Args.getInstance().getHttpMaxMessageSize();
   }
 
   public static boolean getVisible(final HttpServletRequest request) {
@@ -427,13 +467,26 @@ public class Util {
   public static boolean getVisiblePost(final String input) {
     boolean visible = false;
     if (StringUtil.isNotBlank(input)) {
-      JSONObject jsonObject = JSON.parseObject(input);
+      JSONObject jsonObject = parseJsonBody(input);
       if (jsonObject.containsKey(VISIBLE)) {
         visible = Boolean.parseBoolean(jsonObject.getString(VISIBLE));
       }
     }
 
     return visible;
+  }
+
+  static JSONObject parseJsonBody(final String input) {
+    JSONObject jsonObject;
+    try {
+      jsonObject = JSON.parseObject(input);
+    } catch (JSONException e) {
+      throw new InvalidHttpParameterException(INVALID_JSON_BODY, e);
+    }
+    if (jsonObject == null) {
+      throw new InvalidHttpParameterException(INVALID_JSON_BODY);
+    }
+    return jsonObject;
   }
 
   public static String getContractType(final String input) {
@@ -447,7 +500,12 @@ public class Util {
 
   public static String getHexAddress(final String address) {
     if (address != null) {
-      byte[] addressByte = decodeFromBase58Check(address);
+      byte[] addressByte;
+      try {
+        addressByte = decodeFromBase58Check(address);
+      } catch (IllegalArgumentException e) {
+        throw new InvalidHttpParameterException(INVALID_ADDRESS_MSG, e);
+      }
       return ByteArray.toHexString(addressByte);
     } else {
       return null;
@@ -790,7 +848,11 @@ public class Util {
     }
     checkFormPairs(str);
     MultiMap<String> params = new MultiMap<>();
-    UrlEncoded.decodeUtf8To(str, params);
+    try {
+      UrlEncoded.decodeUtf8To(str, params);
+    } catch (IllegalArgumentException e) {
+      throw new InvalidHttpParameterException(INVALID_FORM_BODY, e);
+    }
     JSONObject json = new JSONObject();
     for (Map.Entry<String, List<String>> entry : params.entrySet()) {
       String key = entry.getKey();

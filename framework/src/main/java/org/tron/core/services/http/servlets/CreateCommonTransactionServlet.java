@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.tron.core.Wallet;
 import org.tron.core.actuator.TransactionFactory;
 import org.tron.core.exception.ContractValidateException;
+import org.tron.core.exception.InvalidHttpParameterException;
 import org.tron.core.services.http.HttpApi;
 import org.tron.core.services.http.HttpApi.Access;
 import org.tron.core.services.http.HttpApi.Surface;
@@ -25,6 +26,10 @@ import org.tron.protos.Protocol.Transaction.Contract.ContractType;
     surfaces = {Surface.FULL})
 public class CreateCommonTransactionServlet extends RateLimiterServlet {
 
+  static final String MISSING_CONTRACT_TYPE = "Field 'contractType' is missing";
+  static final String INVALID_CONTRACT_TYPE =
+      "invalid contractType: expect a ContractType name";
+
   @Autowired
   private Wallet wallet;
 
@@ -33,7 +38,7 @@ public class CreateCommonTransactionServlet extends RateLimiterServlet {
       PostParams params = PostParams.getPostParams(request);
       String contract = params.getParams();
       boolean visible = params.isVisible();
-      ContractType type = ContractType.valueOf(Util.getContractType(contract));
+      ContractType type = parseContractType(Util.getContractType(contract));
       Message.Builder build = getBuilder(type);
       JsonFormat.merge(contract, build, visible);
       Transaction tx = wallet.createTransactionCapsule(build.build(), type).getInstance();
@@ -42,6 +47,17 @@ public class CreateCommonTransactionServlet extends RateLimiterServlet {
       response.getWriter().println(Util.printCreateTransaction(tx, visible));
     } catch (Exception e) {
       Util.processError(e, response);
+    }
+  }
+
+  private static ContractType parseContractType(String name) {
+    if (name == null) {
+      throw new InvalidHttpParameterException(MISSING_CONTRACT_TYPE);
+    }
+    try {
+      return ContractType.valueOf(name);
+    } catch (IllegalArgumentException e) {
+      throw new InvalidHttpParameterException(INVALID_CONTRACT_TYPE, e);
     }
   }
 

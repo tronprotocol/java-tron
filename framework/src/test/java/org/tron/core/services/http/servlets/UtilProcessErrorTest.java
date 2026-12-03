@@ -4,17 +4,25 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.InvalidProtocolBufferException;
+import java.io.UnsupportedEncodingException;
 import java.security.InvalidParameterException;
 import org.bouncycastle.util.encoders.DecoderException;
 import org.bouncycastle.util.encoders.Hex;
+import org.eclipse.jetty.http.BadMessageException;
 import org.junit.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.tron.core.config.args.Args;
+import org.tron.core.exception.BadItemException;
+import org.tron.core.exception.ContractExeException;
 import org.tron.core.exception.ContractSizeNotEqualToOneException;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.exception.HeaderNotFound;
 import org.tron.core.exception.InvalidHttpParameterException;
+import org.tron.core.exception.ItemNotFoundException;
 import org.tron.core.exception.MaintenanceUnavailableException;
+import org.tron.core.exception.NonUniqueObjectException;
 import org.tron.core.exception.ZkProofValidateException;
+import org.tron.core.exception.ZksnarkException;
 import org.tron.json.JSONException;
 import org.tron.json.JSONObject;
 
@@ -39,6 +47,65 @@ public class UtilProcessErrorTest {
   }
 
   @Test
+  public void businessErrorTypesPreserveNonBlankMessage() throws Exception {
+    String[] messages = {
+        "To get more than one asset, please use getAssetIssueById syntax",
+        "number: 9 is not found!",
+        "the length of nsk's hexString should be 64",
+        "Shielded transaction API is disabled; "
+            + "set node.allowShieldedTransactionApi=true to enable.",
+        "trigger contract to get nullifier error.",
+        "number and hash do not match",
+        Util.EVENTS_DEPRECATED_MSG,
+        "order not found in store"
+    };
+    Exception[] errors = {
+        new NonUniqueObjectException(messages[0]),
+        new ItemNotFoundException(messages[1]),
+        new BadItemException(messages[2]),
+        new ZksnarkException(messages[3]),
+        new ContractExeException(messages[4]),
+        new IllegalArgumentException(messages[5]),
+        new IllegalArgumentException(messages[6]),
+        new IllegalStateException(messages[7])
+    };
+
+    for (int i = 0; i < errors.length; i++) {
+      assertError(errors[i], messages[i]);
+      assertServerError(errors[i], messages[i]);
+    }
+  }
+
+  @Test
+  public void requestBodyReadFailuresGetFixedTexts() throws Exception {
+    long originalHttpMax = Args.getInstance().getHttpMaxMessageSize();
+    try {
+      Args.getInstance().setHttpMaxMessageSize(200);
+      Exception tooLarge = new BadMessageException(413, "Request body is too large: 201>200");
+      assertError(tooLarge, "body size is too big, the limit is 200");
+      assertServerError(tooLarge, "body size is too big, the limit is 200");
+    } finally {
+      Args.getInstance().setHttpMaxMessageSize(originalHttpMax);
+    }
+
+    for (Exception charset : new Exception[] {
+        new UnsupportedEncodingException("bogus"), new UnsupportedEncodingException()}) {
+      assertError(charset, "unsupported charset in Content-Type");
+      assertServerError(charset, "unsupported charset in Content-Type");
+    }
+
+    Exception[] others = {
+        new BadMessageException(400, "Unable to parse form content"),
+        new BadMessageException(415, "Unsupported Content-Encoding"),
+        new BadMessageException(413, "subclass") { },
+        new UnsupportedEncodingException("bogus") { }
+    };
+    for (Exception error : others) {
+      assertError(error, INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  @Test
   public void unclassifiedTypesFailClosed() throws Exception {
     DecoderException decoder = assertThrows(DecoderException.class, () -> Hex.decode("zz"));
     Exception[] errors = {
@@ -47,7 +114,6 @@ public class UtilProcessErrorTest {
         new InvalidProtocolBufferException("stored protobuf detail"),
         decoder,
         new HeaderNotFound("latest block not found"),
-        new IllegalArgumentException("No enum constant internal.Type.VALUE"),
         new InvalidParameterException("base parameter detail"),
         new IllegalAccessException(RATE_LIMITER_ERROR_MSG),
         new IllegalAccessException("other access failure"),
@@ -60,14 +126,6 @@ public class UtilProcessErrorTest {
   }
 
   @Test
-  public void onlyExactFixedControlSignalsArePreserved() throws Exception {
-    assertError(new IllegalArgumentException(Util.EVENTS_DEPRECATED_MSG),
-        Util.EVENTS_DEPRECATED_MSG);
-    assertError(new IllegalArgumentException("other argument failure"), INTERNAL_SERVER_ERROR);
-    assertError(new NumberFormatException(Util.EVENTS_DEPRECATED_MSG), INTERNAL_SERVER_ERROR);
-  }
-
-  @Test
   public void nullBlankAndSubclassMessagesFailClosed() throws Exception {
     assertError(null, INTERNAL_SERVER_ERROR);
     assertError(new JsonFormat.ParseException(null), INTERNAL_SERVER_ERROR);
@@ -76,6 +134,32 @@ public class UtilProcessErrorTest {
     assertError(new ContractValidateException("subclass message") { }, INTERNAL_SERVER_ERROR);
     assertError(new InvalidHttpParameterException(null), INTERNAL_SERVER_ERROR);
     assertError(new InvalidHttpParameterException(" "), INTERNAL_SERVER_ERROR);
+  }
+
+  @Test
+  public void businessErrorTypesFailClosedForBlankMessagesAndSubclasses() throws Exception {
+    Exception[] errors = {
+        new NonUniqueObjectException(),
+        new NonUniqueObjectException(new IllegalStateException("store detail")),
+        new ItemNotFoundException(),
+        new BadItemException(" "),
+        new ZksnarkException(),
+        new ContractExeException(""),
+        new IllegalArgumentException(),
+        new IllegalStateException(" "),
+        new NonUniqueObjectException("subclass message") { },
+        new ItemNotFoundException("subclass message") { },
+        new BadItemException("subclass message") { },
+        new ZksnarkException("subclass message") { },
+        new ContractExeException("subclass message") { },
+        new IllegalArgumentException("subclass message") { },
+        new IllegalStateException("subclass message") { },
+        new NumberFormatException(Util.EVENTS_DEPRECATED_MSG)
+    };
+
+    for (Exception error : errors) {
+      assertError(error, INTERNAL_SERVER_ERROR);
+    }
   }
 
   @Test

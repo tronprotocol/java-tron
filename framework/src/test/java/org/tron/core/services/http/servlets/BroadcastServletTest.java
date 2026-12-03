@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.protobuf.Any;
@@ -72,7 +73,7 @@ public class BroadcastServletTest extends BaseHttpTest {
   @Test
   public void testPostReturnsSanitizedErrorWhenWalletFails() throws Exception {
     when(wallet.broadcastTransaction(eq(transaction)))
-        .thenThrow(new IllegalStateException("internal transaction store detail"));
+        .thenThrow(new RuntimeException("internal transaction store detail"));
 
     MockHttpServletResponse response = newResponse();
     servlet.doPost(postRequest(requestBody), response);
@@ -82,5 +83,36 @@ public class BroadcastServletTest extends BaseHttpTest {
     JSONObject result = JSONObject.parseObject(response.getContentAsString());
     assertEquals(1, result.size());
     assertEquals("internal server error", result.getString("Error"));
+  }
+
+  @Test
+  public void testPostReportsMisshapedRawData() throws Exception {
+    MockHttpServletResponse response = newResponse();
+    servlet.doPost(postRequest("{\"raw_data\":5}"), response);
+
+    verifyNoInteractions(wallet);
+    assertEquals(200, response.getStatus());
+    assertEquals("Field 'raw_data' is not an object",
+        JSONObject.parseObject(response.getContentAsString()).getString("Error"));
+  }
+
+  @Test
+  public void testPostReportsMissingTransactionStructure() throws Exception {
+    String[][] cases = {
+        {"", "INVALID JSON body"},
+        {"{}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":null}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":{}}", "Field 'contract' is missing"},
+        {"{\"raw_data\":{\"contract\":null}}", "Field 'contract' is missing"}
+    };
+    for (String[] c : cases) {
+      MockHttpServletResponse response = newResponse();
+      servlet.doPost(postRequest(c[0]), response);
+
+      assertEquals(c[0], 200, response.getStatus());
+      assertEquals(c[0], c[1],
+          JSONObject.parseObject(response.getContentAsString()).getString("Error"));
+    }
+    verifyNoInteractions(wallet);
   }
 }

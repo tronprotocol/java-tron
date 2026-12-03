@@ -31,7 +31,7 @@ public class BroadcastHexServlet extends RateLimiterServlet {
     try {
       String input = request.getReader().lines()
           .collect(Collectors.joining(System.lineSeparator()));
-      String trx = JSONObject.parseObject(input).getString("transaction");
+      String trx = Util.parseJsonBody(input).getString("transaction");
       byte[] raw = ByteArray.fromHexString(trx);
       try {
         ProtobufAdmissionGuard.checkTransaction(raw,

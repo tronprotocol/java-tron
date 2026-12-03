@@ -18,6 +18,7 @@ import org.tron.api.GrpcAPI;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.TransactionCapsule;
+import org.tron.core.exception.InvalidHttpParameterException;
 import org.tron.json.JSONArray;
 import org.tron.json.JSONObject;
 import org.tron.p2p.utils.ByteArray;
@@ -281,6 +282,65 @@ public class UtilMockTest  {
     Assert.assertNotNull(out);
 
     Assert.assertNull(Util.getHexAddress(null));
+
+    InvalidHttpParameterException e = Assert.assertThrows(InvalidHttpParameterException.class,
+        () -> Util.getHexAddress("TBxSocpujP6UGKV5ydXNVTDQz7fAgdmoa0"));
+    Assert.assertEquals(Util.INVALID_ADDRESS_MSG, e.getMessage());
+  }
+
+  @Test
+  public void testGetVisiblePost() {
+    Assert.assertFalse(Util.getVisiblePost(null));
+    Assert.assertFalse(Util.getVisiblePost(" "));
+    Assert.assertFalse(Util.getVisiblePost("{\"value\":\"74657374\"}"));
+    Assert.assertTrue(Util.getVisiblePost("{\"visible\":true}"));
+
+    String[] malformed = {"{\"value\":", "{\"a\":1}}", "[1]", "1", "null", "abc"};
+    for (String body : malformed) {
+      InvalidHttpParameterException e = Assert.assertThrows(body,
+          InvalidHttpParameterException.class, () -> Util.getVisiblePost(body));
+      Assert.assertEquals(body, "INVALID JSON body", e.getMessage());
+    }
+  }
+
+  @Test
+  public void testParseJsonBody() {
+    Assert.assertEquals("41", Util.parseJsonBody("{\"transaction\":\"41\"}")
+        .getString("transaction"));
+
+    String[] malformed = {null, "", " ", "null", "{\"transaction\":", "[1]", "abc"};
+    for (String body : malformed) {
+      InvalidHttpParameterException e = Assert.assertThrows(String.valueOf(body),
+          InvalidHttpParameterException.class, () -> Util.parseJsonBody(body));
+      Assert.assertEquals(String.valueOf(body), "INVALID JSON body", e.getMessage());
+    }
+  }
+
+  @Test
+  public void testPackTransactionReportsMisshapedRawData() {
+    String[][] cases = {
+        {"{\"raw_data\":5}", "Field 'raw_data' is not an object"},
+        {"{\"raw_data\":[]}", "Field 'raw_data' is not an object"},
+        {"{\"raw_data\":{\"contract\":{}}}", "Field 'contract' is not an array"},
+        {"{\"raw_data\":{\"contract\":1}}", "Field 'contract' is not an array"},
+        {"{\"raw_data\":\"[1]\"}", "can not cast to JSONObject."},
+        {"{\"raw_data\":{\"contract\":\"{}\"}}", "Expected JSON array but got: OBJECT"},
+        {"{\"raw_data\":\"{\"}", "INVALID JSON body"},
+        {"{\"raw_data\":{\"contract\":\"[\"}}", "INVALID JSON body"},
+        {"", "INVALID JSON body"},
+        {" ", "INVALID JSON body"},
+        {"null", "INVALID JSON body"},
+        {"[1]", "INVALID JSON body"},
+        {"{}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":null}", "Field 'raw_data' is missing"},
+        {"{\"raw_data\":{}}", "Field 'contract' is missing"},
+        {"{\"raw_data\":{\"contract\":null}}", "Field 'contract' is missing"}
+    };
+    for (String[] c : cases) {
+      InvalidHttpParameterException e = Assert.assertThrows(c[0],
+          InvalidHttpParameterException.class, () -> Util.packTransaction(c[0], false));
+      Assert.assertEquals(c[0], c[1], e.getMessage());
+    }
   }
 
   @Test
@@ -379,6 +439,16 @@ public class UtilMockTest  {
         "{\"owner_address\":\"owner_address\","
             + "\"contract_address\":\"contract_address\"}";
     Assert.assertEquals(expect, ret2);
+  }
+
+  @Test
+  public void testGetJsonStringReportsBadFormEncodingWithFixedText() {
+    String[] forms = {"a=%zz", "a=%zz&b=1", "a=%FF", "a=%"};
+    for (String form : forms) {
+      InvalidHttpParameterException e = Assert.assertThrows(form,
+          InvalidHttpParameterException.class, () -> Util.getJsonString(form));
+      Assert.assertEquals(form, "INVALID form body", e.getMessage());
+    }
   }
 
   private static String buildForm(int n, boolean distinct) {
