@@ -8,6 +8,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import java.math.BigInteger;
 import java.security.SignatureException;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assert;
@@ -27,6 +29,7 @@ import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.crypto.ECKey;
 import org.tron.common.utils.ByteUtil;
+import org.tron.common.utils.Sha256Hash;
 import org.tron.common.utils.StringUtil;
 import org.tron.core.Wallet;
 import org.tron.core.config.args.Args;
@@ -42,6 +45,7 @@ import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.Protocol.Transaction.Result;
 import org.tron.protos.Protocol.Transaction.Result.contractResult;
 import org.tron.protos.Protocol.Transaction.raw;
+import org.tron.protos.contract.BalanceContract.TransferContract;
 
 @Slf4j
 public class TransactionCapsuleTest extends BaseTest {
@@ -238,6 +242,50 @@ public class TransactionCapsuleTest extends BaseTest {
       capsuleLogger.detachAppender(appender);
       capsuleLogger.setLevel(originalLevel);
     }
+  }
+
+  @Test
+  public void shouldInvalidateVerificationCacheWhenRawDataChanges() throws Exception {
+    List<Consumer<TransactionCapsule>> changes = Arrays.asList(
+        capsule -> capsule.setReference(1L, new byte[32]),
+        capsule -> capsule.setExpiration(2000L),
+        TransactionCapsule::setTimestamp,
+        capsule -> capsule.setTimestamp(2L),
+        capsule -> capsule.setFeeLimit(2L));
+    for (Consumer<TransactionCapsule> change : changes) {
+      assertRawDataChangeInvalidatesSignature(change);
+    }
+  }
+
+  private void assertRawDataChangeInvalidatesSignature(Consumer<TransactionCapsule> change)
+      throws Exception {
+    ECKey key = ECKey.fromPrivate(BigInteger.TEN);
+    TransferContract transfer = TransferContract.newBuilder()
+        .setOwnerAddress(ByteString.copyFrom(key.getAddress()))
+        .setToAddress(ByteString.copyFrom(key.getAddress()))
+        .setAmount(1L)
+        .build();
+    TransactionCapsule capsule = new TransactionCapsule(Transaction.newBuilder()
+        .setRawData(raw.newBuilder().setTimestamp(1L).setExpiration(1000L).setFeeLimit(1L)
+            .addContract(Transaction.Contract.newBuilder().setType(ContractType.TransferContract)
+                .setParameter(Any.pack(transfer))))
+        .build());
+    capsule.sign(key.getPrivKeyBytes());
+    Assert.assertTrue(capsule.validateSignature(dbManager.getAccountStore(),
+        dbManager.getDynamicPropertiesStore()));
+    Assert.assertTrue(capsule.isVerified());
+    Sha256Hash originalId = capsule.getTransactionId();
+    List<ByteString> originalSignatures = capsule.getInstance().getSignatureList();
+
+    change.accept(capsule);
+
+    Assert.assertNotEquals(originalId, capsule.getTransactionId());
+    Assert.assertEquals(originalSignatures, capsule.getInstance().getSignatureList());
+    Assert.assertFalse(capsule.isVerified());
+    Assert.assertThrows(ValidateSignatureException.class,
+        () -> capsule.validateSignature(dbManager.getAccountStore(),
+            dbManager.getDynamicPropertiesStore()));
+    Assert.assertFalse(capsule.isVerified());
   }
 
   @Test

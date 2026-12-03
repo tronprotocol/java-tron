@@ -694,6 +694,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     this.transaction = this.transaction.toBuilder().setRawData(rawData).build();
     // invalidate trxId
     this.id = null;
+    setVerified(false);
   }
 
   @Override
