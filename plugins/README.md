@@ -167,6 +167,7 @@ DB backfill bloom rebuilds missing historical SectionBloom indexes from transact
 - The start and end block numbers are inclusive.
 - The command creates or updates the `section-bloom` database in the specified database directory.
 - A non-empty `section-bloom` directory uses its own engine. A missing or empty target directory inherits the engine of `transactionRetStore`. The source databases and any non-empty target must use the same engine; a mismatch is rejected before opening any database. Missing `engine.properties` is treated as LevelDB for compatibility with older databases.
+- An existing `engine.properties` must contain a readable `ENGINE=LEVELDB` or `ENGINE=ROCKSDB` value (case-insensitive). Empty files, missing keys, and unrecognized values are rejected before opening any database.
 - On ARM64, only RocksDB is supported. LevelDB is rejected before any database is opened or created.
 - Under these prerequisites, the operation is idempotent. If it is interrupted, safely rerun the same block range. Existing SectionBloom bits are preserved, and unchanged index records are not rewritten. Do not run multiple backfill processes concurrently.
 
