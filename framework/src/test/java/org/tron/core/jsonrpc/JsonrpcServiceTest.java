@@ -18,6 +18,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -93,7 +94,13 @@ import org.tron.protos.Protocol;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.Protocol.Transaction.Result.contractResult;
+import org.tron.protos.Protocol.TransactionInfo;
+import org.tron.protos.contract.BalanceContract.CancelAllUnfreezeV2Contract;
 import org.tron.protos.contract.BalanceContract.TransferContract;
+import org.tron.protos.contract.BalanceContract.UnfreezeBalanceContract;
+import org.tron.protos.contract.BalanceContract.UnfreezeBalanceV2Contract;
+import org.tron.protos.contract.BalanceContract.WithdrawBalanceContract;
+import org.tron.protos.contract.BalanceContract.WithdrawExpireUnfreezeContract;
 
 
 @Slf4j
@@ -1808,6 +1815,137 @@ public class JsonrpcServiceTest extends BaseTest {
       Assert.assertEquals(expectedLogs, okResult.length);
     } finally {
       Args.getInstance().setJsonRpcMaxBlockRange(oldMaxBlockRange);
+    }
+  }
+
+  @Test
+  public void testSingleTransactionQueriesReadReceiptOnce() throws Exception {
+    Wallet mockWallet = Mockito.mock(Wallet.class);
+    TransactionCapsule tx = new TransactionCapsule(WithdrawBalanceContract.newBuilder()
+        .setOwnerAddress(ByteString.copyFrom(ByteArray.fromHexString(OWNER_ADDRESS))).build(),
+        ContractType.WithdrawBalanceContract);
+    tx.setBlockNum(0);
+    BlockCapsule block = new BlockCapsule(Protocol.Block.newBuilder()
+        .addTransactions(tx.getInstance()).build());
+    ByteString txId = tx.getTransactionId().getByteString();
+    String hash = ByteArray.toJsonHex(txId.toByteArray());
+    String blockHash = ByteArray.toJsonHex(block.getBlockId().getBytes());
+    TransactionInfo info = TransactionInfo.newBuilder().setId(txId).setWithdrawAmount(42)
+        .setReceipt(Protocol.ResourceReceipt.newBuilder().setEnergyUsageTotal(7)).build();
+    Mockito.when(mockWallet.getBlockById(block.getBlockId().getByteString()))
+        .thenReturn(block.getInstance());
+    Mockito.when(mockWallet.getBlockByNum(0L)).thenReturn(block.getInstance());
+    Mockito.when(mockWallet.getTransactionCapsuleById(txId)).thenReturn(tx);
+    Mockito.when(mockWallet.getBlockCapsuleByNum(0L)).thenReturn(block);
+
+    try (TronJsonRpcImpl rpc = new TronJsonRpcImpl(nodeInfoService, mockWallet, dbManager)) {
+      for (TransactionInfo receipt : Arrays.asList(info, null)) {
+        Mockito.when(mockWallet.getTransactionInfoById(txId)).thenReturn(receipt);
+        for (TransactionResult result : Arrays.asList(rpc.getTransactionByHash(hash),
+            rpc.getTransactionByBlockHashAndIndex(blockHash, "0x0"),
+            rpc.getTransactionByBlockNumberAndIndex("0x0", "0x0"))) {
+          Assert.assertEquals(receipt == null ? "0x0" : "0x2a", result.getValue());
+          Assert.assertEquals(receipt == null ? "0x0" : "0x7", result.getGas());
+        }
+        Mockito.verify(mockWallet, Mockito.times(3)).getTransactionInfoById(txId);
+        Mockito.clearInvocations(mockWallet);
+      }
+
+      Mockito.when(mockWallet.getBlockCapsuleByNum(0L)).thenReturn(null);
+      TransactionResult result = rpc.getTransactionByHash(hash);
+      Assert.assertEquals("0x0", result.getValue());
+      Assert.assertEquals("0x", result.getBlockHash());
+      Mockito.verify(mockWallet).getTransactionInfoById(txId);
+    }
+  }
+
+  @Test
+  public void testFullBlockTransactionValues() throws Exception {
+    ByteString owner = ByteString.copyFrom(ByteArray.fromHexString(OWNER_ADDRESS));
+    BlockCapsule block = new BlockCapsule(LATEST_BLOCK_NUM + 1, blockCapsule1.getBlockId(),
+        blockCapsule1.getTimeStamp() + 3000, owner);
+    TransactionRetCapsule receipts = new TransactionRetCapsule(block);
+    try (ISession ignored = dbManager.getRevokingStore().buildSession()) {
+      addTransactionWithReceipt(block, receipts, new TransactionCapsule(
+          UnfreezeBalanceContract.newBuilder().setOwnerAddress(owner).build(),
+          ContractType.UnfreezeBalanceContract),
+          TransactionInfo.newBuilder().setUnfreezeAmount(11));
+      addTransactionWithReceipt(block, receipts, new TransactionCapsule(
+          WithdrawBalanceContract.newBuilder().setOwnerAddress(owner).build(),
+          ContractType.WithdrawBalanceContract),
+          TransactionInfo.newBuilder().setWithdrawAmount(22));
+      addTransactionWithReceipt(block, receipts, new TransactionCapsule(
+          WithdrawExpireUnfreezeContract.newBuilder().setOwnerAddress(owner).build(),
+          ContractType.WithdrawExpireUnfreezeContract),
+          TransactionInfo.newBuilder().setWithdrawExpireAmount(33));
+      addTransactionWithReceipt(block, receipts, new TransactionCapsule(
+          UnfreezeBalanceV2Contract.newBuilder().setOwnerAddress(owner)
+              .setUnfreezeBalance(1_000_000).build(), ContractType.UnfreezeBalanceV2Contract),
+          TransactionInfo.newBuilder().setUnfreezeAmount(20).setWithdrawExpireAmount(44));
+      addTransactionWithReceipt(block, receipts, new TransactionCapsule(
+          CancelAllUnfreezeV2Contract.newBuilder().setOwnerAddress(owner).build(),
+          ContractType.CancelAllUnfreezeV2Contract), TransactionInfo.newBuilder()
+              .putCancelUnfreezeV2Amount("BANDWIDTH", 50).putCancelUnfreezeV2Amount("ENERGY", 5));
+      block.setMerkleRoot();
+      dbManager.getBlockStore().put(block.getBlockId().getBytes(), block);
+      dbManager.getBlockIndexStore().put(block.getBlockId());
+      dbManager.getTransactionRetStore().put(ByteArray.fromLong(block.getNum()), receipts);
+      dbManager.getDynamicPropertiesStore().saveLatestBlockHeaderNumber(block.getNum());
+
+      String blockHash = ByteArray.toJsonHex(block.getBlockId().getBytes());
+      String blockNumber = ByteArray.toJsonHex(block.getNum());
+      long[] expectedValues = {11, 22, 33, 20, 55};
+      for (BlockResult result : Arrays.asList(
+          tronJsonRpc.ethGetBlockByNumber(blockNumber, true),
+          tronJsonRpc.ethGetBlockByHash(blockHash, true))) {
+        Assert.assertEquals(blockHash, result.getHash());
+        Assert.assertEquals(blockNumber, result.getNumber());
+        Object[] transactions = result.getTransactions();
+        Assert.assertEquals(expectedValues.length, transactions.length);
+        for (int i = 0; i < expectedValues.length; i++) {
+          TransactionResult tx = (TransactionResult) transactions[i];
+          Assert.assertEquals(ByteArray.toJsonHex(block.getTransactions().get(i)
+              .getTransactionId().getBytes()), tx.getHash());
+          Assert.assertEquals(ByteArray.toJsonHex(expectedValues[i]), tx.getValue());
+        }
+      }
+    }
+  }
+
+  private void addTransactionWithReceipt(BlockCapsule block, TransactionRetCapsule receipts,
+      TransactionCapsule tx, TransactionInfo.Builder info) {
+    tx.setBlockNum(block.getNum());
+    block.addTransaction(tx);
+    dbManager.getTransactionStore().put(tx.getTransactionId().getBytes(), tx);
+    receipts.addTransactionInfo(info.setId(tx.getTransactionId().getByteString())
+        .setBlockNumber(block.getNum()).setBlockTimeStamp(block.getTimeStamp()).build());
+  }
+
+  @Test
+  public void testBlockQueriesWithMissingReceipts() throws Exception {
+    byte[] key = ByteArray.fromLong(blockCapsule1.getNum());
+    TransactionRetCapsule receipts = dbManager.getTransactionRetStore()
+        .getTransactionInfoByBlockNum(key);
+    dbManager.getTransactionRetStore().put(key, new TransactionRetCapsule(blockCapsule1));
+    try {
+      JsonRpcServer server = newJsonRpcServer();
+      String number = ByteArray.toJsonHex(blockCapsule1.getNum());
+      String hash = ByteArray.toJsonHex(blockCapsule1.getBlockId().getBytes());
+      String message = "TransactionList size mismatch: block has 2 transactions, "
+          + "but transactionInfoList has 0";
+      assertMappedError(handleJsonRpc(server, "eth_getBlockReceipts", jsonParams(number)),
+          -32000, message);
+      for (JSONObject response : Arrays.asList(
+          handleJsonRpc(server, "eth_getBlockByNumber", jsonParams(number, true)),
+          handleJsonRpc(server, "eth_getBlockByHash", jsonParams(hash, true)))) {
+        JSONObject result = response.getJSONObject("result");
+        Assert.assertNotNull(response.toJSONString(), result);
+        Assert.assertEquals(hash, result.getString("hash"));
+        Assert.assertEquals("0x0", result.getString("gasUsed"));
+        Assert.assertEquals(2, result.getJSONArray("transactions").size());
+      }
+    } finally {
+      dbManager.getTransactionRetStore().put(key, receipts);
     }
   }
 

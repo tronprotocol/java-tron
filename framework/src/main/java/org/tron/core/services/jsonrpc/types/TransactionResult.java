@@ -16,6 +16,7 @@ import org.tron.protos.Protocol;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
+import org.tron.protos.Protocol.TransactionInfo;
 import org.tron.protos.contract.SmartContractOuterClass.TriggerSmartContract;
 
 @JsonPropertyOrder(alphabetic = true)
@@ -94,7 +95,7 @@ public class TransactionResult {
   }
 
   public TransactionResult(BlockCapsule blockCapsule, int index, Protocol.Transaction tx,
-      long energyUsageTotal, long energyFee, Wallet wallet) {
+      TransactionInfo transactionInfo, long energyFee, Wallet wallet) {
     TransactionCapsule capsule = new TransactionCapsule(tx);
     byte[] txId = capsule.getTransactionId().getBytes();
     hash = ByteArray.toJsonHex(txId);
@@ -115,14 +116,15 @@ public class TransactionResult {
       }
 
       to = ByteArray.toJsonHexAddress(toByte);
-      value = ByteArray.toJsonHex(getTransactionAmount(contract, hash, wallet));
+      value = ByteArray.toJsonHex(getTransactionAmount(contract, hash, transactionInfo, wallet));
     } else {
       from = ByteArray.toJsonHex(new byte[20]);
       to = ByteArray.toJsonHex(new byte[20]);
       value = "0x0";
     }
 
-    gas = ByteArray.toJsonHex(energyUsageTotal);
+    gas = ByteArray.toJsonHex(transactionInfo == null ? 0
+        : transactionInfo.getReceipt().getEnergyUsageTotal());
     gasPrice = ByteArray.toJsonHex(energyFee);
     input = parseInput(tx);
 
@@ -144,7 +146,7 @@ public class TransactionResult {
       byte[] toByte = getToAddress(tx);
       from = ByteArray.toJsonHexAddress(fromByte);
       to = ByteArray.toJsonHexAddress(toByte);
-      value = ByteArray.toJsonHex(getTransactionAmount(contract, hash, wallet));
+      value = ByteArray.toJsonHex(getTransactionAmount(contract, hash, null, wallet));
     } else {
       from = ByteArray.toJsonHex(new byte[20]);
       to = ByteArray.toJsonHex(new byte[20]);

@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString;
 import javax.annotation.Resource;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.utils.ByteArray;
@@ -13,6 +14,7 @@ import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.services.jsonrpc.types.TransactionResult;
 import org.tron.protos.Protocol;
+import org.tron.protos.contract.BalanceContract.WithdrawBalanceContract;
 import org.tron.protos.contract.SmartContractOuterClass;
 
 public class TransactionResultTest extends BaseTest {
@@ -50,8 +52,10 @@ public class TransactionResultTest extends BaseTest {
                 "0304f784e4e7bae517bcab94c3e0c9214fb4ac7ff9d7d5a937d1f40031f87b82")))
             .setNumber(9))).addTransactions(transaction).build());
 
+    Protocol.TransactionInfo info = Protocol.TransactionInfo.newBuilder()
+        .setReceipt(Protocol.ResourceReceipt.newBuilder().setEnergyUsageTotal(100)).build();
     TransactionResult transactionResult = new TransactionResult(blockCapsule, 0, transaction,
-        100, 1, wallet);
+        info, 1, wallet);
     Assert.assertEquals(transactionResult.getBlockNumber(), "0x9");
     Assert.assertEquals("0x5691531881bc44adbc722060d85fdf29265823db8e884b0d104fcfbba253cf11",
         transactionResult.getHash());
@@ -59,6 +63,17 @@ public class TransactionResultTest extends BaseTest {
     Assert.assertEquals(transactionResult.getGas(), "0x64");
     Assert.assertEquals("0x0", transactionResult.getNonce());
     assertQuantity(transactionResult.getNonce());
+  }
+
+  @Test
+  public void testWithdrawValueWithoutSuppliedReceipt() {
+    TransactionCapsule tx = new TransactionCapsule(WithdrawBalanceContract.newBuilder()
+        .setOwnerAddress(ByteString.copyFrom(ByteArray.fromHexString(OWNER_ADDRESS))).build(),
+        Protocol.Transaction.Contract.ContractType.WithdrawBalanceContract);
+    Wallet mockWallet = Mockito.mock(Wallet.class);
+
+    Assert.assertEquals("0x0", new TransactionResult(tx.getInstance(), mockWallet).getValue());
+    Mockito.verify(mockWallet, Mockito.never()).getTransactionInfoById(Mockito.any());
   }
 
   @Test

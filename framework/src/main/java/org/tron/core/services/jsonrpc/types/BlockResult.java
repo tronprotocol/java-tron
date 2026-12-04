@@ -124,16 +124,18 @@ public class BlockResult {
         wallet.getTransactionInfoByBlockNum(blockCapsule.getNum()).getTransactionInfoList();
     if (fullTx) {
       long energyFee = wallet.getEnergyFee(blockCapsule.getTimeStamp());
+      boolean receiptsComplete = transactionInfoList.size() == transactionsList.size();
 
       for (int i = 0; i < transactionsList.size(); i++) {
         Transaction transaction = transactionsList.get(i);
         gasLimitInBlock += transaction.getRawData().getFeeLimit();
 
-        long energyUsageTotal = getEnergyUsageTotal(transactionInfoList, i, blockCapsule.getNum());
-        gasUsedInBlock += energyUsageTotal;
+        TransactionInfo transactionInfo = receiptsComplete
+            ? transactionInfoList.get(i) : TransactionInfo.getDefaultInstance();
+        gasUsedInBlock += transactionInfo.getReceipt().getEnergyUsageTotal();
 
         txes.add(new TransactionResult(blockCapsule, i, transaction,
-            energyUsageTotal, energyFee, wallet));
+            transactionInfo, energyFee, wallet));
       }
     } else {
       for (int i = 0; i < transactionsList.size(); i++) {

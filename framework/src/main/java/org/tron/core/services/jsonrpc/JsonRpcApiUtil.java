@@ -240,33 +240,7 @@ public class JsonRpcApiUtil {
   }
 
   public static long getTransactionAmount(Transaction.Contract contract, String hash,
-      Wallet wallet) {
-    long amount = 0;
-    try {
-      switch (contract.getType()) {
-        case UnfreezeBalanceContract:
-        case WithdrawBalanceContract:
-        case WithdrawExpireUnfreezeContract:
-        case UnfreezeBalanceV2Contract:
-        case CancelAllUnfreezeV2Contract:
-          TransactionInfo transactionInfo = wallet
-              .getTransactionInfoById(ByteString.copyFrom(ByteArray.fromHexString(hash)));
-          amount = getAmountFromTransactionInfo(hash, contract.getType(), transactionInfo);
-          break;
-        default:
-          amount = getTransactionAmount(contract, hash, null, wallet);
-          break;
-      }
-    } catch (Exception e) {
-      logger.error("Exception happens when get amount. Exception = [{}]",
-          Throwables.getStackTraceAsString(e));
-    }
-
-    return amount;
-  }
-
-  public static long getTransactionAmount(Transaction.Contract contract, String hash,
-                                          TransactionInfo transactionInfo, Wallet wallet) {
+      TransactionInfo transactionInfo, Wallet wallet) {
     long amount = 0;
     try {
       Any contractParameter = contract.getParameter();
@@ -572,19 +546,6 @@ public class JsonRpcApiUtil {
       throw new JsonRpcInvalidParamsException("invalid param value: negative");
     }
     return callValue;
-  }
-
-  public static long getEnergyUsageTotal(Transaction transaction, Wallet wallet) {
-    long energyUsageTotal = 0;
-
-    byte[] txHash = Sha256Hash.hash(transaction.getRawData().toByteArray());
-    TransactionInfo transactionInfo = wallet
-        .getTransactionInfoById(ByteString.copyFrom(txHash));
-    if (transactionInfo != null) {
-      energyUsageTotal = transactionInfo.getReceipt().getEnergyUsageTotal();
-    }
-
-    return energyUsageTotal;
   }
 
   public static long getEnergyUsageTotal(List<TransactionInfo> transactionInfoList, int i,

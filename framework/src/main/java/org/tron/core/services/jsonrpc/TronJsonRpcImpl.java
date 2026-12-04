@@ -9,7 +9,6 @@ import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.LATEST_STR;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.addressCompatibleToByteArray;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.calcFeeLimit;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.generateFilterId;
-import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.getEnergyUsageTotal;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.getTransactionIndex;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.getTxID;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.hashToByteArray;
@@ -853,9 +852,8 @@ public class TronJsonRpcImpl implements TronJsonRpc, Closeable {
           return null;
         }
 
-        long energyUsageTotal = 0;
         return new TransactionResult(blockCapsule, transactionIndex,
-            transactionCapsule.getInstance(), energyUsageTotal,
+            transactionCapsule.getInstance(), null,
             wallet.getEnergyFee(blockCapsule.getTimeStamp()), wallet);
       }
     } else {
@@ -887,10 +885,9 @@ public class TronJsonRpcImpl implements TronJsonRpc, Closeable {
       return null;
     }
 
-    long energyUsageTotal = transactioninfo.getReceipt().getEnergyUsageTotal();
     BlockCapsule blockCapsule = new BlockCapsule(block);
     return new TransactionResult(blockCapsule, transactionIndex, transaction,
-        energyUsageTotal, wallet.getEnergyFee(blockCapsule.getTimeStamp()), wallet);
+        transactioninfo, wallet.getEnergyFee(blockCapsule.getTimeStamp()), wallet);
   }
 
   private TransactionResult getTransactionByBlockAndIndex(Block block, int txIndex) {
@@ -898,11 +895,12 @@ public class TronJsonRpcImpl implements TronJsonRpc, Closeable {
       return null;
     }
 
-    Transaction transaction = block.getTransactions(txIndex);
-    long energyUsageTotal = getEnergyUsageTotal(transaction, wallet);
     BlockCapsule blockCapsule = new BlockCapsule(block);
+    TransactionCapsule transaction = blockCapsule.getTransactions().get(txIndex);
+    TransactionInfo transactionInfo = wallet.getTransactionInfoById(
+        transaction.getTransactionId().getByteString());
 
-    return new TransactionResult(blockCapsule, txIndex, transaction, energyUsageTotal,
+    return new TransactionResult(blockCapsule, txIndex, transaction.getInstance(), transactionInfo,
         wallet.getEnergyFee(blockCapsule.getTimeStamp()), wallet);
   }
 
