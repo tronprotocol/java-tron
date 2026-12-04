@@ -170,7 +170,6 @@ public class SyncServiceTest extends BaseMethodTest {
         Mockito.mockStatic(Message.class, Mockito.CALLS_REAL_METHODS)) {
       messages.when(Message::isFilter).thenReturn(false);
       TronNetDelegate delegate = mock(TronNetDelegate.class);
-      Mockito.when(delegate.getActivePeer()).thenReturn(Collections.emptyList());
       Mockito.when(delegate.getSolidBlockId())
           .thenReturn(new BlockCapsule.BlockId(Sha256Hash.ZERO_HASH, 0));
       Mockito.when(delegate.getBlockLock()).thenReturn(new Object());
@@ -191,6 +190,14 @@ public class SyncServiceTest extends BaseMethodTest {
       BlockCapsule stale = new BlockCapsule(latest.getInstance().toBuilder()
           .addTransactions(Protocol.Transaction.getDefaultInstance()).build());
       Assert.assertEquals(stale.getBlockId(), latest.getBlockId());
+      // Keep the received block queued behind a missing predecessor until the replacement arrives.
+      Mockito.when(first.getSyncBlockToFetch()).thenReturn(new ConcurrentLinkedDeque<>(
+          Arrays.asList(new BlockCapsule.BlockId(), latest.getBlockId())));
+      if (!sameProvider) {
+        Mockito.when(second.getSyncBlockToFetch()).thenReturn(new ConcurrentLinkedDeque<>(
+            Arrays.asList(new BlockCapsule.BlockId(), latest.getBlockId())));
+      }
+      Mockito.when(delegate.getActivePeer()).thenReturn(Arrays.asList(first, second));
 
       first.getSyncBlockInProcess().add(latest.getBlockId());
       sync.processBlock(first, new BlockMessage(latestValid ? stale : latest));

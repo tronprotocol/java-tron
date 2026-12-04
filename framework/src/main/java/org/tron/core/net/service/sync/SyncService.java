@@ -63,6 +63,7 @@ public class SyncService {
   private final ScheduledExecutorService blockHandleExecutor = ExecutorServiceManager
       .newSingleThreadScheduledExecutor(handleEsName);
 
+  @Setter
   private volatile boolean handleFlag = false;
 
   @Setter
@@ -111,6 +112,7 @@ public class SyncService {
     peer.setTronState(TronState.SYNCING);
     peer.setNeedSyncFromPeer(true);
     peer.getSyncBlockToFetch().clear();
+    handleFlag = true;
     peer.setRemainNum(0);
     peer.setBlockBothHave(tronNetDelegate.getGenesisBlockId());
     syncNext(peer);
@@ -329,13 +331,11 @@ public class SyncService {
             peerConnection.getSyncBlockInProcess().remove(blockId);
             return;
           }
-          final boolean[] isFound = {false};
-          tronNetDelegate.getActivePeer().stream()
-              .filter(peer -> blockId.equals(peer.getSyncBlockToFetch().peek()))
-              .forEach(peer -> {
-                isFound[0] = true;
-              });
-          if (isFound[0]) {
+          // Whether this block is at any active peer's sync queue head, ready for processing.
+          // Otherwise, it may still be queued behind predecessors and must keep waiting.
+          boolean isAtQueueHead = tronNetDelegate.getActivePeer().stream()
+              .anyMatch(peer -> blockId.equals(peer.getSyncBlockToFetch().peek()));
+          if (isAtQueueHead) {
             blockWaitToProcess.remove(unparsedBlock);
             capacityReleased[0] = true;
             isProcessed[0] = true;
@@ -353,6 +353,15 @@ public class SyncService {
             }
             processSyncBlock(block, peerConnection);
             peerConnection.getSyncBlockInProcess().remove(blockId);
+          } else if (tronNetDelegate.getActivePeer().stream()
+              .noneMatch(peer -> peer.getSyncBlockToFetch().contains(blockId))) {
+            // A fork switch may trim an old-branch block before processing, even if its response
+            // arrives after the trim. Once no peer needs it, release the buffer, processing
+            // marker and request reservation to free the window and restore live-fetch eligibility.
+            blockWaitToProcess.remove(unparsedBlock);
+            capacityReleased[0] = true;
+            peerConnection.getSyncBlockInProcess().remove(blockId);
+            invalid(blockId, peerConnection);
           }
         }
       });

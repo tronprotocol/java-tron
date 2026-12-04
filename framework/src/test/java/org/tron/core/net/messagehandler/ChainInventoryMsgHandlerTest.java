@@ -789,6 +789,37 @@ public class ChainInventoryMsgHandlerTest {
   }
 
   @Test
+  public void testQueueReplacementAndCleanupWakeupAreMadeUnderBlockLock() throws Exception {
+    Object blockLock = new Object();
+    when(delegate.getBlockLock()).thenReturn(blockLock);
+    Deque<BlockId> queue = Mockito.spy(new LinkedList<>(
+        Arrays.asList(blockId(101), blockId(102))));
+    peer.setSyncBlockToFetch(queue);
+    AtomicBoolean trimmed = new AtomicBoolean();
+    AtomicBoolean appended = new AtomicBoolean();
+    Mockito.doAnswer(invocation -> {
+      Assert.assertTrue(Thread.holdsLock(blockLock));
+      trimmed.set(true);
+      return invocation.callRealMethod();
+    }).when(queue).pollLast();
+    Mockito.doAnswer(invocation -> {
+      Assert.assertTrue(Thread.holdsLock(blockLock));
+      appended.set(true);
+      return invocation.callRealMethod();
+    }).when(queue).addAll(any());
+    Mockito.doAnswer(invocation -> {
+      Assert.assertTrue(Thread.holdsLock(blockLock));
+      return null;
+    }).when(sync).setHandleFlag(true);
+
+    respond(0, blockId(100), blockId(101));
+
+    Assert.assertTrue(trimmed.get());
+    Assert.assertTrue(appended.get());
+    verify(sync).setHandleFlag(true);
+  }
+
+  @Test
   public void testFetchFlagDecisionIsMadeUnderBlockLock() throws Exception {
     Object blockLock = new Object();
     AtomicBoolean fetchAbleSetUnderLock = new AtomicBoolean();

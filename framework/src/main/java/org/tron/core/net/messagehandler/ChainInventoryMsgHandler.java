@@ -59,19 +59,19 @@ public class ChainInventoryMsgHandler implements TronMsgHandler {
       return;
     }
 
-    while (!peer.getSyncBlockToFetch().isEmpty()) {
-      if (blockIdWeGet.peekFirst().equals(peer.getSyncBlockToFetch().peekLast())) {
-        break;
-      }
-      peer.getSyncBlockToFetch().pollLast();
-    }
-
-    blockIdWeGet.poll();
-
-    peer.setRemainNum(chainInventoryMessage.getRemainNum());
-    peer.getSyncBlockToFetch().addAll(blockIdWeGet);
-
     synchronized (tronNetDelegate.getBlockLock()) {
+      while (!peer.getSyncBlockToFetch().isEmpty()) {
+        if (blockIdWeGet.peekFirst().equals(peer.getSyncBlockToFetch().peekLast())) {
+          break;
+        }
+        peer.getSyncBlockToFetch().pollLast();
+      }
+
+      blockIdWeGet.poll();
+
+      peer.setRemainNum(chainInventoryMessage.getRemainNum());
+      peer.getSyncBlockToFetch().addAll(blockIdWeGet);
+
       Deque<BlockId> toFetch = peer.getSyncBlockToFetch();
       BlockId blockId = null;
       BlockId next;
@@ -85,6 +85,9 @@ public class ChainInventoryMsgHandler implements TronMsgHandler {
         logger.info("Block {} from {} is processed", blockId.getString(), peer.getInetAddress());
       }
 
+      // Queue changes may abandon buffered blocks. Wake processing to release their state
+      // even if no further sync blocks arrive to trigger a scan.
+      syncService.setHandleFlag(true);
       peer.setFetchAble(true);
       if ((chainInventoryMessage.getRemainNum() == 0 && !peer.getSyncBlockToFetch().isEmpty())
           || (chainInventoryMessage.getRemainNum() != 0
