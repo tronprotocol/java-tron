@@ -19,8 +19,9 @@ package org.tron.common.utils;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
+import com.google.common.hash.HashFunction;
+import com.google.common.hash.Hashing;
 import com.google.common.io.ByteStreams;
-import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.ByteString;
 import java.io.File;
@@ -30,6 +31,7 @@ import java.io.Serializable;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.Arrays;
 
 
@@ -42,6 +44,8 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
 
   public static final int LENGTH = 32; // bytes
   public static final Sha256Hash ZERO_HASH = wrap(new byte[LENGTH]);
+
+  private static final HashFunction HASH_CODE_FUNCTION = newHashCodeFunction();
 
   private final byte[] bytes;
 
@@ -240,16 +244,17 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
     return ByteArray.toHexString(bytes);
   }
 
+  private static HashFunction newHashCodeFunction() {
+    SecureRandom random = new SecureRandom();
+    return Hashing.sipHash24(random.nextLong(), random.nextLong());
+  }
+
   /**
-   * Returns the last four bytes of the wrapped hash. This should be unique enough to be a suitable
-   * hash code even for blocks, where the goal is to try and get the first bytes to be zeros (i.e.
-   * the value as a big integer lower than the target value).
+   * Returns a process-local hash code derived from all bytes with a random key.
    */
   @Override
   public int hashCode() {
-    // Use the last 4 bytes, not the first 4 which are often zeros in Bitcoin.
-    return Ints
-        .fromBytes(bytes[LENGTH - 4], bytes[LENGTH - 3], bytes[LENGTH - 2], bytes[LENGTH - 1]);
+    return HASH_CODE_FUNCTION.hashBytes(bytes).asInt();
   }
 
   /**

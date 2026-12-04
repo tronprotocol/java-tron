@@ -2090,6 +2090,9 @@ public class Manager {
   }
 
   private void updateTransHashCache(BlockCapsule block) {
+    if (!CommonParameter.getInstance().isTrxCacheEnable()) {
+      return;
+    }
     for (TransactionCapsule transactionCapsule : block.getTransactions()) {
       this.transactionIdCache.put(transactionCapsule.getTransactionId(), true);
     }

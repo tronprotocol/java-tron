@@ -6,14 +6,24 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import org.junit.Assert;
 import org.junit.Test;
+import org.tron.core.capsule.BlockCapsule.BlockId;
 
 public class Sha256HashTest {
 
@@ -21,6 +31,64 @@ public class Sha256HashTest {
   // using the old hashTwice(true, ...) overloads. Expected values must stay literal.
   private static final byte[] HASH_INPUT =
       ByteArray.fromHexString("ff00112233445566778899aabbccddeeffee");
+
+  @Test
+  public void testEqualHashesAndBlockIdsShareHashCode() {
+    Sha256Hash hash = Sha256Hash.of(HASH_INPUT);
+    Sha256Hash copy = Sha256Hash.wrap(hash.getBytes().clone());
+    BlockId blockId = new BlockId(copy);
+
+    assertEquals(hash, copy);
+    assertEquals(hash, blockId);
+    assertEquals(blockId, hash);
+    assertEquals(hash.hashCode(), copy.hashCode());
+    assertEquals(hash.hashCode(), blockId.hashCode());
+    assertEquals(hash.hashCode(), hash.hashCode());
+
+    Map<Sha256Hash, String> map = new HashMap<>();
+    map.put(blockId, "block");
+    assertEquals("block", map.get(hash));
+    map.put(copy, "copy");
+    assertEquals(1, map.size());
+    assertEquals("copy", map.get(blockId));
+  }
+
+  @Test
+  public void testHashCodeUsesBytesBeforeLastFour() {
+    int count = 10_000;
+    Set<Integer> hashCodes = new HashSet<>();
+    for (int i = 0; i < count; i++) {
+      byte[] bytes = new byte[Sha256Hash.LENGTH];
+      bytes[0] = (byte) (i >>> 24);
+      bytes[1] = (byte) (i >>> 16);
+      bytes[2] = (byte) (i >>> 8);
+      bytes[3] = (byte) i;
+      hashCodes.add(Sha256Hash.wrap(bytes).hashCode());
+    }
+    // Allow natural collisions in the 32-bit result.
+    assertTrue("distinct hash codes: " + hashCodes.size(), hashCodes.size() >= count - 10);
+  }
+
+  @Test
+  public void testHashKeysRemainSerializable() throws Exception {
+    assertEquals(699713841498311882L,
+        ObjectStreamClass.lookup(Sha256Hash.class).getSerialVersionUID());
+    assertEquals(-8103005124700041973L,
+        ObjectStreamClass.lookup(BlockId.class).getSerialVersionUID());
+    Sha256Hash hash = Sha256Hash.of(HASH_INPUT);
+    Map<Sha256Hash, String> map = new HashMap<>();
+    map.put(new BlockId(hash), "block");
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+      output.writeObject(map);
+    }
+    try (ObjectInputStream input = new ObjectInputStream(
+        new ByteArrayInputStream(bytes.toByteArray()))) {
+      Map<?, ?> restored = (Map<?, ?>) input.readObject();
+      assertEquals("block", restored.get(Sha256Hash.wrap(hash.getBytes().clone())));
+      assertEquals("block", restored.get(new BlockId(hash)));
+    }
+  }
 
   @Test
   public void testHash() throws IOException {
