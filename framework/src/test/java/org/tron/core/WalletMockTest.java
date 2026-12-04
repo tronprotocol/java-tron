@@ -448,6 +448,52 @@ public class WalletMockTest {
   }
 
   @Test
+  public void testBroadcastTransactionSuccess() throws Exception {
+    long now = System.currentTimeMillis();
+    BalanceContract.TransferContract transferContract =
+        BalanceContract.TransferContract.newBuilder()
+            .setAmount(10)
+            .setOwnerAddress(ByteString.copyFromUtf8("aaa"))
+            .setToAddress(ByteString.copyFromUtf8("bbb"))
+            .build();
+    Protocol.Transaction transaction = Protocol.Transaction.newBuilder()
+        .setRawData(Protocol.Transaction.raw.newBuilder()
+            .setExpiration(now + 60_000)
+            .addContract(Protocol.Transaction.Contract.newBuilder()
+                .setParameter(Any.pack(transferContract))
+                .setType(Protocol.Transaction.Contract.ContractType.TransferContract)))
+        .build();
+    Wallet wallet = new Wallet();
+    TronNetService tronNetService = mock(TronNetService.class);
+    Manager manager = mock(Manager.class);
+    ChainBaseManager chainBaseManager = mock(ChainBaseManager.class);
+    DynamicPropertiesStore dynamicPropertiesStore = mock(DynamicPropertiesStore.class);
+
+    when(manager.getTransactionIdCache()).thenReturn(CacheBuilder.newBuilder().build());
+    when(manager.pushTransaction(any())).thenReturn(true);
+    when(tronNetService.fastBroadcastTransaction(any())).thenReturn(1);
+    when(chainBaseManager.getDynamicPropertiesStore()).thenReturn(dynamicPropertiesStore);
+    when(chainBaseManager.getNextBlockSlotTime()).thenReturn(now);
+
+    setField(wallet, "tronNetDelegate", mock(TronNetDelegate.class));
+    setField(wallet, "tronNetService", tronNetService);
+    setField(wallet, "dbManager", manager);
+    setField(wallet, "chainBaseManager", chainBaseManager);
+    setField(wallet, "trxCacheEnable", true);
+    setField(wallet, "minEffectiveConnection", 0);
+
+    GrpcAPI.Return result;
+    try (MockedConstruction<TransactionMessage> ignored =
+             mockConstruction(TransactionMessage.class)) {
+      result = wallet.broadcastTransaction(transaction);
+    }
+
+    assertTrue(result.getResult());
+    assertEquals(GrpcAPI.Return.response_code.SUCCESS, result.getCode());
+    Mockito.verify(tronNetService, Mockito.times(1)).fastBroadcastTransaction(any());
+  }
+
+  @Test
   public void testBroadcastTransactionAlreadyExists() throws Exception {
     Wallet wallet = new Wallet();
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
