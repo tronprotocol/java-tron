@@ -252,6 +252,34 @@ public class P2pEventHandlerImplTest extends BaseTest {
   }
 
   @Test
+  public void testInventoryOverIdLimitDisconnects() throws Exception {
+    CommonParameter parameter = CommonParameter.getInstance();
+    parameter.setMaxTps(10);
+    parameter.setMaxBlockInvPerSecond(10);
+
+    PeerStatistics peerStatistics = new PeerStatistics();
+    PeerConnection peer = mock(PeerConnection.class);
+    Mockito.when(peer.getPeerStatistics()).thenReturn(peerStatistics);
+
+    P2pEventHandlerImpl handler = new P2pEventHandlerImpl();
+    Method method = handler.getClass()
+        .getDeclaredMethod("processMessage", PeerConnection.class, byte[].class);
+    method.setAccessible(true);
+
+    List<Sha256Hash> list = new ArrayList<>();
+    for (int i = 0; i <= InventoryMessage.MAX_IDS_COUNT; i++) {
+      list.add(new Sha256Hash(i, new byte[32]));
+    }
+    InventoryMessage msg = new InventoryMessage(list, InventoryType.TRX);
+    method.invoke(handler, peer, msg.getSendBytes());
+
+    // The id count is checked before decoding: BAD_MESSAGE -> disconnect(BAD_PROTOCOL).
+    verify(peer).disconnect(Protocol.ReasonCode.BAD_PROTOCOL);
+    Assert.assertEquals(0,
+        peerStatistics.messageStatistics.tronInTrxInventoryElement.getTotalCount());
+  }
+
+  @Test
   public void testCheckInvRateLimitUnknownTypeRejected() throws Exception {
     CommonParameter parameter = CommonParameter.getInstance();
     parameter.setMaxTps(10);

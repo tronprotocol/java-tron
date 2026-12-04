@@ -1,9 +1,15 @@
 package org.tron.core.net.message.adv;
 
+import static org.tron.core.config.Parameter.NetConstants.MAX_BLOCK_FETCH_PER_PEER;
+import static org.tron.core.config.Parameter.NetConstants.MAX_SPREAD_SIZE;
+import static org.tron.core.config.Parameter.NetConstants.MAX_TRX_FETCH_PER_PEER;
+
+import com.google.protobuf.WireFormat;
 import java.util.Deque;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.tron.common.math.StrictMathWrapper;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.net.message.MessageTypes;
 import org.tron.core.net.message.TronMessage;
@@ -15,10 +21,20 @@ import org.tron.protos.Protocol.Inventory.InventoryType;
 
 public class InventoryMessage extends TronMessage {
 
+  // An inventory carries at most about MAX_SPREAD_SIZE ids and a fetch at most
+  // MAX_TRX_FETCH_PER_PEER or MAX_BLOCK_FETCH_PER_PEER. The margin covers broadcasts that pass
+  // AdvService's unlocked queue-size check at the same time and each add one item.
+  private static final int SENDER_LIMIT_MARGIN = 10;
+  public static final int MAX_IDS_COUNT = SENDER_LIMIT_MARGIN * StrictMathWrapper.max(
+      MAX_SPREAD_SIZE, StrictMathWrapper.max(MAX_TRX_FETCH_PER_PEER, MAX_BLOCK_FETCH_PER_PEER));
+  private static final int IDS_TAG = (Inventory.IDS_FIELD_NUMBER << 3)
+      | WireFormat.WIRETYPE_LENGTH_DELIMITED;
+
   protected Inventory inv;
 
   public InventoryMessage(byte[] data) throws Exception {
     super(data);
+    checkRepeatedCount(data, IDS_TAG, MAX_IDS_COUNT, "inventory ids count over limit");
     this.type = MessageTypes.INVENTORY.asByte();
     this.inv = ProtoUtil.parseFrom(Protocol.Inventory.parser(), data);
   }

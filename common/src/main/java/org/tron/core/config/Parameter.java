@@ -109,6 +109,8 @@ public class Parameter {
     public static final int MAX_BLOCK_FETCH_PER_PEER = 100;
     public static final int MAX_TRX_FETCH_PER_PEER = 1000;
     public static final int MAX_SYNC_CHAIN_IDS = 30;
+    // AdvService stops queuing items to spread once more than this many are waiting.
+    public static final int MAX_SPREAD_SIZE = 1_000;
   }
 
   public class DatabaseConstants {

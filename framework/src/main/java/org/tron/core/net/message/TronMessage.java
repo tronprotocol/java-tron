@@ -18,7 +18,11 @@
 
 package org.tron.core.net.message;
 
+import com.google.protobuf.CodedInputStream;
+import java.io.IOException;
 import org.tron.common.overlay.message.Message;
+import org.tron.core.exception.P2pException;
+import org.tron.core.exception.P2pException.TypeEnum;
 
 public abstract class TronMessage extends Message {
 
@@ -31,5 +35,25 @@ public abstract class TronMessage extends Message {
 
   public TronMessage(byte type, byte[] rawData) {
     super(type, rawData);
+  }
+
+  /**
+   * Throws BAD_MESSAGE with {@code reason} if {@code data} has more than {@code maxCount}
+   * top-level fields with {@code fieldTag}. The fields are counted without being decoded.
+   */
+  protected static void checkRepeatedCount(byte[] data, int fieldTag, int maxCount,
+      String reason) throws IOException, P2pException {
+    CodedInputStream input = CodedInputStream.newInstance(data);
+    int count = 0;
+    int tag;
+    while ((tag = input.readTag()) != 0) {
+      if (tag == fieldTag && ++count > maxCount) {
+        throw new P2pException(TypeEnum.BAD_MESSAGE, reason);
+      }
+      if (!input.skipField(tag)) {
+        break;
+      }
+    }
+    input.checkLastTagWas(0);
   }
 }

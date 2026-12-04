@@ -113,7 +113,7 @@ public class ChainInventoryMsgHandler implements TronMsgHandler {
           "remainNum is negative: " + msg.getRemainNum());
     }
 
-    if (blockIds.size() > NetConstants.SYNC_FETCH_BATCH_NUM + 1) {
+    if (blockIds.size() > ChainInventoryMessage.MAX_IDS_COUNT) {
       throw new P2pException(TypeEnum.BAD_MESSAGE, "big blockIds size: " + blockIds.size());
     }
 

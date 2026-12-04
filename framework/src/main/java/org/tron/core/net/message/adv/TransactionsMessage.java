@@ -2,13 +2,11 @@ package org.tron.core.net.message.adv;
 
 import static org.tron.core.config.Parameter.NetConstants.MAX_TRX_FETCH_PER_PEER;
 
-import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.WireFormat;
 import java.io.IOException;
 import java.util.List;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.exception.P2pException;
-import org.tron.core.exception.P2pException.TypeEnum;
 import org.tron.core.net.message.MessageTypes;
 import org.tron.core.net.message.TronMessage;
 import org.tron.protos.Protocol;
@@ -41,20 +39,9 @@ public class TransactionsMessage extends TronMessage {
   }
 
   private void precheck(byte[] data) throws IOException, P2pException {
-    CodedInputStream input = CodedInputStream.newInstance(data);
-    int transactionCount = 0;
-    int tag;
-    while ((tag = input.readTag()) != 0) {
-      // Our TRX fetch requests contain at most this many entries; replies may split the batch.
-      if (tag == TRANSACTIONS_TAG && ++transactionCount > MAX_TRX_FETCH_PER_PEER) {
-        throw new P2pException(TypeEnum.BAD_MESSAGE, "transactions count over limit");
-      }
-      // Count only top-level entries without parsing transaction contents.
-      if (!input.skipField(tag)) {
-        break;
-      }
-    }
-    input.checkLastTagWas(0);
+    // Our TRX fetch requests contain at most this many entries; replies may split the batch.
+    checkRepeatedCount(data, TRANSACTIONS_TAG, MAX_TRX_FETCH_PER_PEER,
+        "transactions count over limit");
   }
 
   public Protocol.Transactions getTransactions() {

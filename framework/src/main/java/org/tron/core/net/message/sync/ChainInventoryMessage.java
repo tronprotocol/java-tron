@@ -1,11 +1,13 @@
 package org.tron.core.net.message.sync;
 
+import com.google.protobuf.WireFormat;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.tron.core.capsule.BlockCapsule.BlockId;
+import org.tron.core.config.Parameter.NetConstants;
 import org.tron.core.net.message.MessageTypes;
 import org.tron.core.net.message.TronMessage;
 import org.tron.p2p.utils.ProtoUtil;
@@ -14,10 +16,17 @@ import org.tron.protos.Protocol.ChainInventory;
 
 public class ChainInventoryMessage extends TronMessage {
 
+  // A reply lists the common block and at most SYNC_FETCH_BATCH_NUM blocks after it, and
+  // ChainInventoryMsgHandler rejects longer lists.
+  public static final int MAX_IDS_COUNT = (int) NetConstants.SYNC_FETCH_BATCH_NUM + 1;
+  private static final int IDS_TAG = (ChainInventory.IDS_FIELD_NUMBER << 3)
+      | WireFormat.WIRETYPE_LENGTH_DELIMITED;
+
   protected ChainInventory chainInventory;
 
   public ChainInventoryMessage(byte[] data) throws Exception {
     super(data);
+    checkRepeatedCount(data, IDS_TAG, MAX_IDS_COUNT, "chain inventory ids count over limit");
     this.type = MessageTypes.BLOCK_CHAIN_INVENTORY.asByte();
     chainInventory = ProtoUtil.parseFrom(Protocol.ChainInventory.parser(), data);
   }

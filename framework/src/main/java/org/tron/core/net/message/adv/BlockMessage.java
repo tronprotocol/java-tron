@@ -3,7 +3,6 @@ package org.tron.core.net.message.adv;
 import static org.tron.core.Constant.MIN_TRANSACTION_SIZE;
 import static org.tron.core.config.Parameter.ChainConstant.BLOCK_SIZE;
 
-import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.WireFormat;
 import java.io.IOException;
 import org.tron.common.overlay.message.Message;
@@ -45,20 +44,8 @@ public class BlockMessage extends TronMessage {
     if (data.length > MAX_BLOCK_SIZE) {
       throw new P2pException(TypeEnum.BAD_MESSAGE, "block size over limit");
     }
-    CodedInputStream input = CodedInputStream.newInstance(data);
-    int transactionCount = 0;
-    int tag;
-    while ((tag = input.readTag()) != 0) {
-      if (tag == TRANSACTIONS_TAG && ++transactionCount > MAX_TRANSACTION_COUNT) {
-        throw new P2pException(TypeEnum.BAD_MESSAGE, "block transaction count over limit");
-      }
-      // Skip each field without constructing transactions, bytes or unknown-field objects.
-      if (!input.skipField(tag)) {
-        break;
-      }
-    }
-    // A top-level block must end at EOF, not at an unmatched END_GROUP tag.
-    input.checkLastTagWas(0);
+    checkRepeatedCount(data, TRANSACTIONS_TAG, MAX_TRANSACTION_COUNT,
+        "block transaction count over limit");
   }
 
   public BlockMessage(BlockCapsule block) {
