@@ -1,5 +1,6 @@
 package org.tron.core.db;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.protobuf.Any;
@@ -26,6 +28,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
@@ -71,6 +74,7 @@ import org.tron.core.store.AccountStore;
 import org.tron.core.store.BalanceTraceStore;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol;
+import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.contract.BalanceContract;
 
 @Slf4j
@@ -78,6 +82,44 @@ public class ManagerMockTest {
   @After
   public void  clearMocks() {
     Mockito.framework().clearInlineMocks();
+  }
+
+  @Test
+  public void testDisabledCacheSkipsBlockTransactions() throws Exception {
+    Manager manager = new Manager();
+    BlockCapsule block = mock(BlockCapsule.class);
+    CommonParameter parameter = new CommonParameter();
+    parameter.setTrxCacheEnable(false);
+
+    try (MockedStatic<CommonParameter> parameters = mockStatic(CommonParameter.class)) {
+      parameters.when(CommonParameter::getInstance).thenReturn(parameter);
+      updateCache(manager, block);
+    }
+
+    assertEquals(0, manager.getTransactionIdCache().size());
+    verifyNoInteractions(block);
+  }
+
+  @Test
+  public void testEnabledCacheStoresEveryTransactionId() throws Exception {
+    Manager manager = new Manager();
+    TransactionCapsule first = transaction(1);
+    TransactionCapsule second = transaction(2);
+    BlockCapsule block = mock(BlockCapsule.class);
+    when(block.getTransactions()).thenReturn(Arrays.asList(first, second));
+    CommonParameter parameter = new CommonParameter();
+    parameter.setTrxCacheEnable(true);
+
+    try (MockedStatic<CommonParameter> parameters = mockStatic(CommonParameter.class)) {
+      parameters.when(CommonParameter::getInstance).thenReturn(parameter);
+      updateCache(manager, block);
+    }
+
+    assertEquals(2, manager.getTransactionIdCache().size());
+    for (TransactionCapsule transaction : Arrays.asList(first, second)) {
+      Sha256Hash copy = Sha256Hash.wrap(transaction.getTransactionId().getBytes().clone());
+      assertEquals(Boolean.TRUE, manager.getTransactionIdCache().getIfPresent(copy));
+    }
   }
 
   @Test
@@ -775,6 +817,17 @@ public class ManagerMockTest {
     verify(rePushTx).setVerified(false);
     verify(poppedTx).setVerified(false);
     verify(pushingTx).setVerified(false);
+  }
+
+  private TransactionCapsule transaction(long timestamp) {
+    return new TransactionCapsule(Transaction.newBuilder()
+        .setRawData(Transaction.raw.newBuilder().setTimestamp(timestamp)).build());
+  }
+
+  private void updateCache(Manager manager, BlockCapsule block) throws Exception {
+    Method method = Manager.class.getDeclaredMethod("updateTransHashCache", BlockCapsule.class);
+    method.setAccessible(true);
+    method.invoke(manager, block);
   }
 
   private static void setField(Object target, String name, Object value) throws Exception {
