@@ -2229,7 +2229,10 @@ public class Manager {
     } catch (TooBigTransactionException e) {
       logger.debug("Pending manager: too big transaction", e);
     } catch (TransactionExpirationException e) {
-      logger.debug("Pending manager: expiration transaction", e);
+      if (Args.getInstance().isOpenPrintLog()) {
+        logger.warn("Pending manager: expiration transaction, txId: {}, reason: {}.",
+            tx.getTransactionId(), e.getMessage());
+      }
     } catch (ReceiptCheckErrException e) {
       logger.debug("Pending manager: outOfSlotTime transaction", e);
     } catch (TooBigTransactionResultException e) {

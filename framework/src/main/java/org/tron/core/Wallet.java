@@ -603,7 +603,11 @@ public class Wallet {
         return builder.setResult(false).setCode(response_code.NOT_ENOUGH_EFFECTIVE_CONNECTION)
             .setMessage(ByteString.copyFromUtf8("P2P broadcast failed.")).build();
       } else {
-        logger.info("Broadcast transaction {} to {} peers successfully.", txID, num);
+        long expiration = trx.getExpiration();
+        logger.info("Broadcast transaction {} to {} peers successfully, from {}, expiration: {}, "
+                + "expireAfterNextSlot: {} ms.",
+            txID, num, Hex.toHexString(trx.getOwnerAddress()), expiration,
+            expiration - chainBaseManager.getNextBlockSlotTime());
         return builder.setResult(true).setCode(response_code.SUCCESS).build();
       }
     } catch (ValidateSignatureException e) {
