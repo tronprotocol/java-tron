@@ -19,8 +19,6 @@ package org.tron.common.utils;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
-import com.google.common.hash.HashFunction;
-import com.google.common.hash.Hashing;
 import com.google.common.io.ByteStreams;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.ByteString;
@@ -33,6 +31,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import org.bouncycastle.crypto.macs.SipHash;
+import org.bouncycastle.crypto.params.KeyParameter;
 
 
 /**
@@ -45,8 +45,7 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
   public static final int LENGTH = 32; // bytes
   public static final Sha256Hash ZERO_HASH = wrap(new byte[LENGTH]);
 
-  private static final HashFunction HASH_CODE_FUNCTION = newHashCodeFunction();
-
+  private static final KeyParameter HASH_CODE_KEY = newHashCodeKey();
   private final byte[] bytes;
 
   public Sha256Hash(long num, byte[] hash) {
@@ -244,17 +243,25 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
     return ByteArray.toHexString(bytes);
   }
 
-  private static HashFunction newHashCodeFunction() {
-    SecureRandom random = new SecureRandom();
-    return Hashing.sipHash24(random.nextLong(), random.nextLong());
+  private static KeyParameter newHashCodeKey() {
+    byte[] key = new byte[16];
+    new SecureRandom().nextBytes(key);
+    return new KeyParameter(key);
+  }
+
+  private static long sipHash13(KeyParameter key, byte[] data) {
+    SipHash mac = new SipHash(1, 3);
+    mac.init(key);
+    mac.update(data, 0, data.length);
+    return mac.doFinal();
   }
 
   /**
-   * Returns a process-local hash code derived from all bytes with a random key.
+   * Returns a process-local SipHash-1-3 hash code of all bytes with a random key.
    */
   @Override
   public int hashCode() {
-    return HASH_CODE_FUNCTION.hashBytes(bytes).asInt();
+    return (int) sipHash13(HASH_CODE_KEY, bytes);
   }
 
   /**
