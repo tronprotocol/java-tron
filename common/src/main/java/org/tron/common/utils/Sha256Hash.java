@@ -20,7 +20,6 @@ package org.tron.common.utils;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import com.google.common.io.ByteStreams;
-import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.ByteString;
 import java.io.File;
@@ -30,7 +29,10 @@ import java.io.Serializable;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.Arrays;
+import org.bouncycastle.crypto.macs.SipHash;
+import org.bouncycastle.crypto.params.KeyParameter;
 
 
 /**
@@ -43,6 +45,7 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
   public static final int LENGTH = 32; // bytes
   public static final Sha256Hash ZERO_HASH = wrap(new byte[LENGTH]);
 
+  private static final KeyParameter HASH_CODE_KEY = newHashCodeKey();
   private final byte[] bytes;
 
   public Sha256Hash(long num, byte[] hash) {
@@ -240,16 +243,25 @@ public class Sha256Hash implements Serializable, Comparable<Sha256Hash> {
     return ByteArray.toHexString(bytes);
   }
 
+  private static KeyParameter newHashCodeKey() {
+    byte[] key = new byte[16];
+    new SecureRandom().nextBytes(key);
+    return new KeyParameter(key);
+  }
+
+  private static long sipHash13(KeyParameter key, byte[] data) {
+    SipHash mac = new SipHash(1, 3);
+    mac.init(key);
+    mac.update(data, 0, data.length);
+    return mac.doFinal();
+  }
+
   /**
-   * Returns the last four bytes of the wrapped hash. This should be unique enough to be a suitable
-   * hash code even for blocks, where the goal is to try and get the first bytes to be zeros (i.e.
-   * the value as a big integer lower than the target value).
+   * Returns a process-local SipHash-1-3 hash code of all bytes with a random key.
    */
   @Override
   public int hashCode() {
-    // Use the last 4 bytes, not the first 4 which are often zeros in Bitcoin.
-    return Ints
-        .fromBytes(bytes[LENGTH - 4], bytes[LENGTH - 3], bytes[LENGTH - 2], bytes[LENGTH - 1]);
+    return (int) sipHash13(HASH_CODE_KEY, bytes);
   }
 
   /**

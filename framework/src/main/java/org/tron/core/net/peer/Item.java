@@ -1,8 +1,5 @@
 package org.tron.core.net.peer;
 
-import com.google.common.hash.HashFunction;
-import com.google.common.hash.Hashing;
-import java.security.SecureRandom;
 import lombok.AccessLevel;
 import lombok.Getter;
 import org.tron.common.utils.Sha256Hash;
@@ -10,8 +7,6 @@ import org.tron.protos.Protocol.Inventory.InventoryType;
 
 @Getter
 public class Item {
-
-  private static final HashFunction ID_HASH = newIdHash();
 
   @Getter
   private final Sha256Hash hash;
@@ -27,12 +22,7 @@ public class Item {
     this.hash = hash;
     this.type = type;
     this.time = System.currentTimeMillis();
-    this.idHash = ID_HASH.hashBytes(hash.getBytes()).asInt();
-  }
-
-  private static HashFunction newIdHash() {
-    SecureRandom random = new SecureRandom();
-    return Hashing.sipHash24(random.nextLong(), random.nextLong());
+    this.idHash = hash.hashCode();
   }
 
   @Override
