@@ -60,6 +60,11 @@ public class Constant {
   public static final String MARKET_PAIR_PRICE_TO_ORDER = "market_pair_price_to_order";
   public static final String ROCKSDB = "ROCKSDB";
 
+  // Account permission
+  // 0=owner, 1=witness, 2-9=active (up to 8 active permissions)
+  public static final int MAX_ACTIVE_PERMISSION_CNT = 8;
+  public static final int MAX_PERMISSION_CNT = 1 + 1 + MAX_ACTIVE_PERMISSION_CNT;
+
   // Network
   public static final String LOCAL_HOST = "127.0.0.1";
 

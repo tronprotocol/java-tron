@@ -1041,16 +1041,132 @@ public class ProposalUtilTest extends BaseTest {
 
   @Test
   public void blockVersionCheck() {
-    // Block version 40 advertises VERSION_4_8_3: the CLOSE_EXCHANGE
-    // fork is live-ready. Activation still requires the 80% witness fork voting of
-    // VERSION_4_8_3, and closing exchanges additionally requires a committee proposal, so
-    // the version bump alone does not change consensus behaviour.
-    Assert.assertEquals(40, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(39, ForkBlockVersionEnum.VERSION_4_8_2_4.getValue());
+    Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_3.getValue());
+    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3.getValue());
-    // The previous hard fork stays strictly below the advertised block version.
-    Assert.assertTrue("VERSION_4_8_2_4 must be below BLOCK_VERSION",
-        ForkBlockVersionEnum.VERSION_4_8_2_4.getValue() < Parameter.ChainConstant.BLOCK_VERSION);
+        ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertEquals(80, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getHardForkRate());
+    Assert.assertEquals(1000L, ProposalType.ALLOW_FN_DSA_512.getCode());
+    Assert.assertEquals(1001L, ProposalType.ALLOW_ML_DSA_44.getCode());
+  }
+
+  @Test
+  public void validateAllowFnDsa512() {
+    long code = ProposalType.ALLOW_FN_DSA_512.getCode();
+    ThrowingRunnable proposeZero = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 0);
+    ThrowingRunnable proposeOne = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 1);
+    ThrowingRunnable proposeTwo = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 2);
+
+    forkUtils.init(dbManager.getChainBaseManager());
+    byte[] stats = new byte[27];
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_1.getValue(), stats);
+    long maintenanceTimeInterval = forkUtils.getManager().getDynamicPropertiesStore()
+        .getMaintenanceTimeInterval();
+    long hardForkTime =
+        ((ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getHardForkTime() - 1) / maintenanceTimeInterval
+            + 1) * maintenanceTimeInterval;
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .saveLatestBlockHeaderTimestamp(hardForkTime - 1);
+
+    ContractValidateException thrown = assertThrows(ContractValidateException.class, proposeOne);
+    assertEquals("Bad chain parameter id [ALLOW_FN_DSA_512]", thrown.getMessage());
+
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .saveLatestBlockHeaderTimestamp(hardForkTime + 1);
+    Arrays.fill(stats, (byte) 1);
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue(), stats);
+
+    // 2) value not in {0, 1} -> rejected
+    thrown = assertThrows(ContractValidateException.class, proposeTwo);
+    assertEquals("This value[ALLOW_FN_DSA_512] is only allowed to be 0 or 1", thrown.getMessage());
+
+    // 3) current value is 0 (default), proposing 0 again -> rejected
+    thrown = assertThrows(ContractValidateException.class, proposeZero);
+    assertEquals("[ALLOW_FN_DSA_512] has been set to 0, no need to propose again",
+        thrown.getMessage());
+
+    // 4) value=1 to enable -> ok
+    try {
+      proposeOne.run();
+    } catch (Throwable e) {
+      Assert.fail("Should pass when toggling 0 -> 1: " + e.getMessage());
+    }
+
+    // 5) after activation, proposing 1 again -> rejected
+    dynamicPropertiesStore.saveAllowFnDsa512(1L);
+    thrown = assertThrows(ContractValidateException.class, proposeOne);
+    assertEquals("[ALLOW_FN_DSA_512] has been set to 1, no need to propose again",
+        thrown.getMessage());
+
+    // 6) value=0 to disable -> ok (toggle back off)
+    try {
+      proposeZero.run();
+    } catch (Throwable e) {
+      Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
+    }
+    dynamicPropertiesStore.saveAllowFnDsa512(0L);
+  }
+
+  @Test
+  public void validateAllowMlDsa44() {
+    long code = ProposalType.ALLOW_ML_DSA_44.getCode();
+    ThrowingRunnable proposeZero = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 0);
+    ThrowingRunnable proposeOne = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 1);
+    ThrowingRunnable proposeTwo = () -> ProposalUtil.validator(dynamicPropertiesStore, forkUtils,
+        code, 2);
+
+    forkUtils.init(dbManager.getChainBaseManager());
+    byte[] stats = new byte[27];
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_1.getValue(), stats);
+    long maintenanceTimeInterval = forkUtils.getManager().getDynamicPropertiesStore()
+        .getMaintenanceTimeInterval();
+    long hardForkTime =
+        ((ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getHardForkTime() - 1) / maintenanceTimeInterval
+            + 1) * maintenanceTimeInterval;
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .saveLatestBlockHeaderTimestamp(hardForkTime - 1);
+
+    ContractValidateException thrown = assertThrows(ContractValidateException.class, proposeOne);
+    assertEquals("Bad chain parameter id [ALLOW_ML_DSA_44]", thrown.getMessage());
+
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .saveLatestBlockHeaderTimestamp(hardForkTime + 1);
+    Arrays.fill(stats, (byte) 1);
+    forkUtils.getManager().getDynamicPropertiesStore()
+        .statsByVersion(ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue(), stats);
+
+    thrown = assertThrows(ContractValidateException.class, proposeTwo);
+    assertEquals("This value[ALLOW_ML_DSA_44] is only allowed to be 0 or 1", thrown.getMessage());
+
+    thrown = assertThrows(ContractValidateException.class, proposeZero);
+    assertEquals("[ALLOW_ML_DSA_44] has been set to 0, no need to propose again",
+        thrown.getMessage());
+
+    try {
+      proposeOne.run();
+    } catch (Throwable e) {
+      Assert.fail("Should pass when toggling 0 -> 1: " + e.getMessage());
+    }
+
+    dynamicPropertiesStore.saveAllowMlDsa44(1L);
+    thrown = assertThrows(ContractValidateException.class, proposeOne);
+    assertEquals("[ALLOW_ML_DSA_44] has been set to 1, no need to propose again",
+        thrown.getMessage());
+
+    try {
+      proposeZero.run();
+    } catch (Throwable e) {
+      Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
+    }
+    dynamicPropertiesStore.saveAllowMlDsa44(0L);
   }
 }

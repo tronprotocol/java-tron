@@ -13,6 +13,7 @@ import org.tron.core.Wallet;
 import org.tron.core.services.http.HttpApi;
 import org.tron.core.services.http.HttpApi.Access;
 import org.tron.core.services.http.HttpApi.Surface;
+import org.tron.protos.Protocol.PQScheme;
 
 @Component
 @Slf4j(topic = "API")
@@ -36,9 +37,10 @@ public class GetCanDelegatedMaxSizeServlet extends RateLimiterServlet {
       if (visible) {
         ownerAddress = Util.getHexAddress(ownerAddress);
       }
+      PQScheme pqScheme = parsePqScheme(request.getParameter("pq_scheme"));
       fillResponse(visible,
               ByteString.copyFrom(ByteArray.fromHexString(ownerAddress)),
-              type, response);
+              type, pqScheme, response);
     } catch (Exception e) {
       Util.processError(e, response);
     }
@@ -53,18 +55,39 @@ public class GetCanDelegatedMaxSizeServlet extends RateLimiterServlet {
       JsonFormat.merge(params.getParams(), build, params.isVisible());
       fillResponse(params.isVisible(),
               build.getOwnerAddress(),
-              build.getType(), response);
+              build.getType(), build.getPqScheme(), response);
     } catch (Exception e) {
       Util.processError(e, response);
     }
   }
 
+  // Accepts either the enum name (e.g. "ML_DSA_44") or its number; null/blank falls back to
+  // UNKNOWN_PQ_SCHEME (ECDSA-sized estimate). A present-but-unrecognized value throws, matching the
+  // POST/JsonFormat path which rejects unknown enum names and numbers.
+  static PQScheme parsePqScheme(String value) {
+    if (value == null || value.trim().isEmpty()) {
+      return PQScheme.UNKNOWN_PQ_SCHEME;
+    }
+    String trimmed = value.trim();
+    PQScheme scheme;
+    try {
+      scheme = PQScheme.forNumber(Integer.parseInt(trimmed));
+    } catch (NumberFormatException e) {
+      scheme = PQScheme.valueOf(trimmed);
+    }
+    if (scheme == null) {
+      throw new IllegalArgumentException("invalid pq_scheme: " + trimmed);
+    }
+    return scheme;
+  }
+
   private void fillResponse(boolean visible,
                             ByteString ownerAddress,
                             int resourceType,
+                            PQScheme pqScheme,
                             HttpServletResponse response) throws IOException {
     GrpcAPI.CanDelegatedMaxSizeResponseMessage reply =
-            wallet.getCanDelegatedMaxSize(ownerAddress, resourceType);
+            wallet.getCanDelegatedMaxSize(ownerAddress, resourceType, pqScheme);
     if (reply != null) {
       response.getWriter().println(JsonFormat.printToString(reply, visible));
     } else {

@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.tron.common.crypto.SignUtils;
+import org.tron.common.crypto.pqc.PQAuthSigValidator;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.prometheus.MetricKeys;
 import org.tron.common.prometheus.MetricLabels;
@@ -35,6 +36,7 @@ import org.tron.core.net.peer.Item;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.service.adv.AdvService;
 import org.tron.protos.Protocol.Inventory.InventoryType;
+import org.tron.protos.Protocol.PQAuthSig;
 import org.tron.protos.Protocol.ReasonCode;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
@@ -155,7 +157,8 @@ public class TransactionsMsgHandler implements TronMsgHandler {
     }
     Set<Sha256Hash> seen = new HashSet<>(list.size() * 2);
     for (Transaction trx : list) {
-      Sha256Hash id = new TransactionCapsule(trx).getTransactionId();
+      TransactionCapsule trxCap = new TransactionCapsule(trx);
+      Sha256Hash id = trxCap.getTransactionId();
       if (!seen.add(id)) {
         throw new P2pException(TypeEnum.BAD_MESSAGE,
             "TransactionsMessage contains duplicate transaction: " + id);
@@ -178,6 +181,29 @@ public class TransactionsMsgHandler implements TronMsgHandler {
             MetricLabels.Counter.TX_REJECT_INVALID_SIGNATURE_LENGTH);
         throw new P2pException(TypeEnum.BAD_TRX,
             "TransactionsMessage contains a transaction with invalid signature lengths");
+      }
+      if (trx.getPqAuthSigCount() == 0) {
+        continue;
+      }
+      Sha256Hash id = new TransactionCapsule(trx).getTransactionId();
+      // Bound signature entry count before per-entry validation.
+      int sigCount = trx.getSignatureCount() + trx.getPqAuthSigCount();
+      int totalSignNum = chainBaseManager.getDynamicPropertiesStore().getTotalSignNum();
+      if (sigCount > totalSignNum) {
+        throw new P2pException(TypeEnum.BAD_TRX, "tx " + id
+            + " total signature count is " + sigCount + " exceeds " + totalSignNum);
+      }
+
+      if (!chainBaseManager.getDynamicPropertiesStore().isAnyPqSchemeAllowed()) {
+        String info = "pq_auth_sig not allowed: no post-quantum scheme is activated";
+        throw new P2pException(TypeEnum.BAD_TRX, "tx " + id + " " + info);
+      }
+
+      for (PQAuthSig pqAuthSig : trx.getPqAuthSigList()) {
+        if (!PQAuthSigValidator.isLengthWithinBounds(pqAuthSig)) {
+          throw new P2pException(TypeEnum.BAD_TRX,
+              "tx " + id + " pq_auth_sig size is out of bounds");
+        }
       }
     }
     return seen;

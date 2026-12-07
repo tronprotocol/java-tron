@@ -3,6 +3,7 @@ package org.tron.core.net.message.handshake;
 import com.google.protobuf.ByteString;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
+import org.tron.common.crypto.pqc.PQAuthSigValidator;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.common.utils.WalletUtil;
@@ -25,12 +26,29 @@ public class HelloMessage extends TronMessage {
   @Getter
   private Protocol.HelloMessage helloMessage;
 
+  /** Raw inbound hello size cap, enforced before parsing. */
+  public static final int MAX_HELLO_MESSAGE_SIZE = 16 * 1024;
+
   public HelloMessage(byte[] data) throws Exception {
     super(MessageTypes.P2P_HELLO.asByte(), data);
+    checkRawSize(data.length);
     this.helloMessage = ProtoUtil.parseFrom(Protocol.HelloMessage.parser(), data);
+    // The shared parser discards unknown fields. Check the original PQ witness when present.
+    if (helloMessage.hasPqAuthSig() && PQAuthSigValidator.hasUnknownFields(
+        Protocol.HelloMessage.parseFrom(data).getPqAuthSig())) {
+      throw new P2pException(P2pException.TypeEnum.BAD_MESSAGE,
+          "pq_auth_sig contains unknown fields");
+    }
     this.data = this.helloMessage.toByteArray();
     if (!valid()) {
       throw new P2pException(P2pException.TypeEnum.BAD_MESSAGE, "invalid hello message");
+    }
+  }
+
+  public static void checkRawSize(int size) throws P2pException {
+    if (size > MAX_HELLO_MESSAGE_SIZE) {
+      throw new P2pException(P2pException.TypeEnum.BAD_MESSAGE,
+          "invalid hello message: size " + size + " exceeds " + MAX_HELLO_MESSAGE_SIZE);
     }
   }
 
@@ -192,6 +210,12 @@ public class HelloMessage extends TronMessage {
 
     ByteString codeVersion = this.helloMessage.getCodeVersion();
     if (!codeVersion.isEmpty() && codeVersion.toByteArray().length > maxByteSize) {
+      return false;
+    }
+
+    // PQ signatures are bounded by scheme and reject nested unknown fields.
+    if (this.helloMessage.hasPqAuthSig()
+        && !PQAuthSigValidator.isLengthWithinBounds(this.helloMessage.getPqAuthSig())) {
       return false;
     }
 
