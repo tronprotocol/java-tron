@@ -20,6 +20,7 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.UnknownFieldSet;
 import io.prometheus.client.CollectorRegistry;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -39,6 +40,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.tron.api.GrpcAPI;
 import org.tron.common.crypto.Hash;
+import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.common.prometheus.MetricKeys;
 import org.tron.common.prometheus.MetricLabels;
@@ -182,6 +184,9 @@ public class WalletMockTest {
     field.setAccessible(true);
     field.set(wallet, tronNetDelegateMock);
 
+    // Single-signature cases should reach the length gate.
+    injectTotalSignNum(wallet, 5);
+
     // signature shorter than 65 bytes → SIGERROR
     Protocol.Transaction shortSig = Protocol.Transaction.newBuilder()
         .addSignature(ByteString.copyFrom(new byte[64]))
@@ -225,11 +230,12 @@ public class WalletMockTest {
   }
 
   @Test
-  public void testBroadcastSignatureRejectionMetric() {
+  public void testBroadcastSignatureRejectionMetric() throws Exception {
     boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
     Args.getInstance().setMetricsPrometheusEnable(true);
     try {
       Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
       double before = rejectedTransactions(MetricLabels.Counter.TX_REJECT_API);
       double p2pBefore = rejectedTransactions(MetricLabels.Counter.TX_REJECT_P2P);
       int rejected = 0;
@@ -260,6 +266,7 @@ public class WalletMockTest {
     Args.getInstance().setMetricsPrometheusEnable(true);
     try {
       Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
       TronNetDelegate delegate = mock(TronNetDelegate.class);
       when(delegate.isBlockUnsolidified()).thenReturn(true);
       Field field = Wallet.class.getDeclaredField("tronNetDelegate");
@@ -283,7 +290,7 @@ public class WalletMockTest {
   }
 
   @Test
-  public void testBroadcastDisabledMetricPreservesSignatureRejection() {
+  public void testBroadcastDisabledMetricPreservesSignatureRejection() throws Exception {
     boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
     Args.getInstance().setMetricsPrometheusEnable(false);
     try {
@@ -291,7 +298,9 @@ public class WalletMockTest {
       Protocol.Transaction transaction = Protocol.Transaction.newBuilder()
           .addSignature(ByteString.copyFrom(new byte[69]))
           .build();
-      GrpcAPI.Return ret = new Wallet().broadcastTransaction(transaction);
+      Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
+      GrpcAPI.Return ret = wallet.broadcastTransaction(transaction);
       assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
       assertFalse(ret.getResult());
       assertEquals(before, rejectedTransactions(MetricLabels.Counter.TX_REJECT_API), 0);
@@ -308,8 +317,129 @@ public class WalletMockTest {
   }
 
   @Test
+  public void testBroadcastTxInvalidPqAuthSig() throws Exception {
+    Wallet wallet = new Wallet();
+    TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
+    Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
+    field.setAccessible(true);
+    field.set(wallet, tronNetDelegateMock);
+
+    // Single PQ signatures should reach the PQ size gate.
+    // A PQ scheme must be active, otherwise pq_auth_sig is rejected up front.
+    DynamicPropertiesStore dps = injectTotalSignNum(wallet, 5);
+    when(dps.isAnyPqSchemeAllowed()).thenReturn(true);
+
+    int pk = PQSchemeRegistry.getPublicKeyLength(Protocol.PQScheme.FN_DSA_512);
+    int sig = PQSchemeRegistry.getSignatureLength(Protocol.PQScheme.FN_DSA_512);
+
+    // Known fields are legal, but nested unknown fields are rejected.
+    UnknownFieldSet unknown = UnknownFieldSet.newBuilder()
+        .addField(99, UnknownFieldSet.Field.newBuilder()
+            .addLengthDelimited(ByteString.copyFrom(new byte[4096])).build())
+        .build();
+    Protocol.Transaction smuggled = Protocol.Transaction.newBuilder()
+        .addPqAuthSig(Protocol.PQAuthSig.newBuilder()
+            .setScheme(Protocol.PQScheme.FN_DSA_512)
+            .setPublicKey(ByteString.copyFrom(new byte[pk]))
+            .setSignature(ByteString.copyFrom(new byte[sig]))
+            .setUnknownFields(unknown)
+            .build())
+        .build();
+    GrpcAPI.Return ret = wallet.broadcastTransaction(smuggled);
+    assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+    assertTrue(ret.getMessage().toStringUtf8().contains("pq_auth_sig size is out of bounds"));
+
+    // oversized public_key for the declared scheme → SIGERROR
+    Protocol.Transaction oversized = Protocol.Transaction.newBuilder()
+        .addPqAuthSig(Protocol.PQAuthSig.newBuilder()
+            .setScheme(Protocol.PQScheme.FN_DSA_512)
+            .setPublicKey(ByteString.copyFrom(new byte[pk + 1]))
+            .setSignature(ByteString.copyFrom(new byte[sig]))
+            .build())
+        .build();
+    ret = wallet.broadcastTransaction(oversized);
+    assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+
+    // rejected up front: tronNetDelegate must not be consulted
+    Mockito.verify(tronNetDelegateMock, Mockito.never()).isBlockUnsolidified();
+  }
+
+  /** Inject the signature-count cap used by broadcastTransaction. */
+  private static DynamicPropertiesStore injectTotalSignNum(Wallet wallet, int totalSignNum)
+      throws Exception {
+    ChainBaseManager chainBaseManagerMock = mock(ChainBaseManager.class);
+    DynamicPropertiesStore dynamicPropertiesStoreMock = mock(DynamicPropertiesStore.class);
+    when(chainBaseManagerMock.getDynamicPropertiesStore()).thenReturn(dynamicPropertiesStoreMock);
+    when(dynamicPropertiesStoreMock.getTotalSignNum()).thenReturn(totalSignNum);
+    Field field = wallet.getClass().getDeclaredField("chainBaseManager");
+    field.setAccessible(true);
+    field.set(wallet, chainBaseManagerMock);
+    return dynamicPropertiesStoreMock;
+  }
+
+  @Test
+  public void testBroadcastTxTooManySignatures() throws Exception {
+    Wallet wallet = new Wallet();
+    TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
+    Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
+    field.setAccessible(true);
+    field.set(wallet, tronNetDelegateMock);
+    injectTotalSignNum(wallet, 5);
+
+    for (int pqCount : new int[]{0, 1, 6}) {
+      Protocol.Transaction.Builder builder = Protocol.Transaction.newBuilder();
+      for (int i = 0; i < pqCount; i++) {
+        builder.addPqAuthSig(Protocol.PQAuthSig.getDefaultInstance());
+      }
+      for (int i = pqCount; i < 6; i++) {
+        builder.addSignature(ByteString.EMPTY);
+      }
+      GrpcAPI.Return ret = wallet.broadcastTransaction(builder.build());
+      assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+      assertEquals("Validate signature error: total signature count 6 exceeds 5",
+          ret.getMessage().toStringUtf8());
+    }
+
+    // rejected up front: tronNetDelegate must not be consulted
+    Mockito.verify(tronNetDelegateMock, Mockito.never()).isBlockUnsolidified();
+  }
+
+  @Test
+  public void testBroadcastTxPqAuthSigSchemeNotActivated() throws Exception {
+    Wallet wallet = new Wallet();
+    TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
+    Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
+    field.setAccessible(true);
+    field.set(wallet, tronNetDelegateMock);
+
+    // No post-quantum scheme is activated.
+    DynamicPropertiesStore dps = injectTotalSignNum(wallet, 5);
+    when(dps.isAnyPqSchemeAllowed()).thenReturn(false);
+
+    // A well-formed pq_auth_sig must still be rejected solely because no scheme is active.
+    int pk = PQSchemeRegistry.getPublicKeyLength(Protocol.PQScheme.FN_DSA_512);
+    int sig = PQSchemeRegistry.getSignatureLength(Protocol.PQScheme.FN_DSA_512);
+    Protocol.Transaction tx = Protocol.Transaction.newBuilder()
+        .addPqAuthSig(Protocol.PQAuthSig.newBuilder()
+            .setScheme(Protocol.PQScheme.FN_DSA_512)
+            .setPublicKey(ByteString.copyFrom(new byte[pk]))
+            .setSignature(ByteString.copyFrom(new byte[sig]))
+            .build())
+        .build();
+
+    GrpcAPI.Return ret = wallet.broadcastTransaction(tx);
+    assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+    assertTrue(ret.getMessage().toStringUtf8()
+        .contains("pq_auth_sig not allowed: no post-quantum scheme is activated"));
+
+    // rejected up front: tronNetDelegate must not be consulted
+    Mockito.verify(tronNetDelegateMock, Mockito.never()).isBlockUnsolidified();
+  }
+
+  @Test
   public void testBroadcastTransactionBlockUnsolidified() throws Exception {
     Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
 
     TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
@@ -327,6 +457,7 @@ public class WalletMockTest {
   @Test
   public void testBroadcastTransactionNoConnection() throws Exception {
     Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
     List<PeerConnection> peerConnections = new ArrayList<>();
 
@@ -351,6 +482,7 @@ public class WalletMockTest {
   @Test
   public void testBroadcastTransactionConnectionNotEnough() throws Exception {
     Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
     List<PeerConnection> peerConnections = new ArrayList<>();
     PeerConnection p1 = new PeerConnection();
@@ -379,6 +511,7 @@ public class WalletMockTest {
   @Test
   public void testBroadcastTransactionTooManyPending() throws Exception {
     Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
 
     TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
@@ -496,6 +629,7 @@ public class WalletMockTest {
   @Test
   public void testBroadcastTransactionAlreadyExists() throws Exception {
     Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
     Protocol.Transaction transaction = Protocol.Transaction.newBuilder().build();
     TransactionCapsule trx = new TransactionCapsule(transaction);
     trx.setTime(System.currentTimeMillis());
@@ -545,6 +679,7 @@ public class WalletMockTest {
     when(managerMock.isTooManyPending()).thenReturn(false);
     when(chainBaseManagerMock.getDynamicPropertiesStore())
         .thenReturn(dynamicPropertiesStoreMock);
+    when(dynamicPropertiesStoreMock.getTotalSignNum()).thenReturn(5);
     when(dynamicPropertiesStoreMock.supportVM()).thenReturn(false);
 
     Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
@@ -584,6 +719,7 @@ public class WalletMockTest {
     when(managerMock.pushTransaction(any())).thenReturn(true);
     when(chainBaseManagerMock.getDynamicPropertiesStore())
         .thenReturn(dynamicPropertiesStoreMock);
+    when(dynamicPropertiesStoreMock.getTotalSignNum()).thenReturn(5);
     when(dynamicPropertiesStoreMock.supportVM()).thenReturn(false);
 
     Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
@@ -646,6 +782,7 @@ public class WalletMockTest {
     when(managerMock.isTooManyPending()).thenReturn(false);
     when(chainBaseManagerMock.getDynamicPropertiesStore())
         .thenReturn(dynamicPropertiesStoreMock);
+    when(dynamicPropertiesStoreMock.getTotalSignNum()).thenReturn(5);
     when(dynamicPropertiesStoreMock.supportVM()).thenReturn(false);
 
     doThrow(tronException).when(managerMock).pushTransaction(any());
@@ -654,6 +791,31 @@ public class WalletMockTest {
     setField(wallet, "dbManager", managerMock);
     setField(wallet, "chainBaseManager", chainBaseManagerMock);
     setField(wallet, "trxCacheEnable", false);
+  }
+
+  @Test
+  public void testBroadcastTransactionPqPendingFull() throws Exception {
+    Wallet wallet = new Wallet();
+    injectTotalSignNum(wallet, 5);
+
+    TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
+    Manager managerMock = mock(Manager.class);
+    when(tronNetDelegateMock.isBlockUnsolidified()).thenReturn(false);
+    when(managerMock.isTooManyPending()).thenReturn(false);
+    when(managerMock.isPqPendingFull(any())).thenReturn(true);
+
+    Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
+    field.setAccessible(true);
+    field.set(wallet, tronNetDelegateMock);
+    Field field2 = wallet.getClass().getDeclaredField("dbManager");
+    field2.setAccessible(true);
+    field2.set(wallet, managerMock);
+
+    GrpcAPI.Return ret = wallet.broadcastTransaction(Protocol.Transaction.newBuilder().build());
+    assertEquals(GrpcAPI.Return.response_code.SERVER_BUSY, ret.getCode());
+    assertFalse(ret.getResult());
+    assertTrue(ret.getMessage().toStringUtf8().contains("PQ"));
+    Mockito.verify(managerMock, Mockito.never()).pushTransaction(any());
   }
 
   @Test

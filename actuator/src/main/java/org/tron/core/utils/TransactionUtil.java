@@ -27,16 +27,18 @@ import com.google.protobuf.ByteString;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.stereotype.Component;
+import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.exception.PermissionException;
 import org.tron.core.store.DynamicPropertiesStore;
+import org.tron.protos.Protocol.PQScheme;
 import org.tron.protos.Protocol.Permission;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract;
 import org.tron.protos.Protocol.Transaction.Result.contractResult;
+import org.tron.protos.contract.BalanceContract.DelegateResourceContract;
 import org.tron.protos.contract.SmartContractOuterClass.CreateSmartContract;
 import org.tron.protos.contract.SmartContractOuterClass.TriggerSmartContract;
-import org.tron.protos.contract.BalanceContract.DelegateResourceContract;
 
 @Slf4j(topic = "capsule")
 @Component
@@ -63,7 +65,8 @@ public class TransactionUtil {
   }
 
   public static boolean validAccountId(byte[] accountId) {
-    return validReadableBytes(accountId, MAX_ACCOUNT_ID_LEN) && accountId.length >= MIN_ACCOUNT_ID_LEN;
+    return validReadableBytes(accountId, MAX_ACCOUNT_ID_LEN)
+        && accountId.length >= MIN_ACCOUNT_ID_LEN;
   }
 
   public static boolean validAssetName(byte[] assetName) {
@@ -164,16 +167,28 @@ public class TransactionUtil {
   }
 
   public static long estimateConsumeBandWidthSize(DynamicPropertiesStore dps, long balance) {
+    return estimateConsumeBandWidthSize(dps, balance, PQScheme.UNKNOWN_PQ_SCHEME);
+  }
+
+  /**
+   * Estimate the bandwidth a delegate-resource transaction consumes. The base cost
+   * ({@link org.tron.core.config.Parameter.ChainConstant#DELEGATE_COST_BASE_SIZE}) assumes an
+   * ECDSA signature. When {@code pqScheme} is a registered post-quantum scheme, the much larger
+   * PQAuthSig wire size is added on top so the estimate stays an upper bound for PQ accounts;
+   * {@code null} / {@code UNKNOWN_PQ_SCHEME} keeps the ECDSA-sized estimate unchanged.
+   */
+  public static long estimateConsumeBandWidthSize(DynamicPropertiesStore dps, long balance,
+      PQScheme pqScheme) {
     DelegateResourceContract.Builder builder;
     if (dps.supportMaxDelegateLockPeriod()) {
       builder = DelegateResourceContract.newBuilder()
-              .setLock(true)
-              .setLockPeriod(dps.getMaxDelegateLockPeriod())
-              .setBalance(balance);
+          .setLock(true)
+          .setLockPeriod(dps.getMaxDelegateLockPeriod())
+          .setBalance(balance);
     } else {
       builder = DelegateResourceContract.newBuilder()
-              .setLock(true)
-              .setBalance(balance);
+          .setLock(true)
+          .setBalance(balance);
     }
     long builderSize = builder.build().getSerializedSize();
     DelegateResourceContract.Builder builder2 = DelegateResourceContract.newBuilder()
@@ -181,6 +196,11 @@ public class TransactionUtil {
     long builder2Size = builder2.build().getSerializedSize();
     long addSize = max(builderSize - builder2Size, 0L, dps.disableJavaLangMath());
 
-    return DELEGATE_COST_BASE_SIZE + addSize;
+    long pqOverhead = 0L;
+    if (PQSchemeRegistry.contains(pqScheme)) {
+      pqOverhead = PQSchemeRegistry.computePQAuthSigWireSize(pqScheme);
+    }
+
+    return DELEGATE_COST_BASE_SIZE + addSize + pqOverhead;
   }
 }

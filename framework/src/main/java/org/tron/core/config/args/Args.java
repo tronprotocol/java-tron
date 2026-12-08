@@ -629,6 +629,7 @@ public class Args extends CommonParameter {
 
     PARAMETER.maxFastForwardNum = nc.getMaxFastForwardNum();
     PARAMETER.shieldedTransInPendingMaxCounts = nc.getShieldedTransInPendingMaxCounts();
+    PARAMETER.pqTransInPendingMaxCounts = nc.getPqTransInPendingMaxCounts();
     PARAMETER.agreeNodeCount = nc.getAgreeNodeCount();
 
     PARAMETER.openHistoryQueryWhenLiteFN = nc.isOpenHistoryQueryWhenLiteFN();
@@ -918,37 +919,65 @@ public class Args extends CommonParameter {
       return;
     }
 
-    // path 1: CLI --private-key
-    if (StringUtils.isNotBlank(cmd.privateKey)) {
+    LocalWitnessConfig lwConfig = LocalWitnessConfig.fromConfig(config);
+    boolean hasCliPriv = StringUtils.isNotBlank(cmd.privateKey);
+    boolean hasCfgPriv = !lwConfig.getPrivateKeys().isEmpty();
+    boolean hasKeystore = !lwConfig.getKeystores().isEmpty();
+    boolean hasPqKeys = !lwConfig.getPqKeyFiles().isEmpty();
+
+    // Load the ECDSA source. CLI > config localwitness > keystore — the three
+    // legacy sources stay mutually exclusive among themselves.
+    LocalWitnesses ecdsaWitnesses = null;
+    if (hasCliPriv) {
       logger.warn("Passing the witness private key via -p/--private-key is deprecated and "
           + "insecure: the key is visible in the process list and shell history. Use "
           + "localwitnesskeystore in the config file instead.");
-      localWitnesses = WitnessInitializer.initFromCLIPrivateKey(
+      ecdsaWitnesses = WitnessInitializer.initFromCLIPrivateKey(
           cmd.privateKey, cmd.witnessAddress);
-      return;
-    }
-
-    LocalWitnessConfig lwConfig = LocalWitnessConfig.fromConfig(config);
-
-    // path 2: config localwitness (private key list)
-    if (!lwConfig.getPrivateKeys().isEmpty()) {
+    } else if (hasCfgPriv) {
       logger.warn("Storing plain witness private keys in 'localwitness' is insecure: any "
           + "reader of the config file sees the keys. Use localwitnesskeystore instead.");
-      localWitnesses = WitnessInitializer.initFromCFGPrivateKey(
+      ecdsaWitnesses = WitnessInitializer.initFromCFGPrivateKey(
           lwConfig.getPrivateKeys(), lwConfig.getAccountAddress());
-      return;
-    }
-
-    // path 3: config localwitnesskeystore + password
-    if (!lwConfig.getKeystores().isEmpty()) {
-      localWitnesses = WitnessInitializer.initFromKeystore(
+    } else if (hasKeystore) {
+      ecdsaWitnesses = WitnessInitializer.initFromKeystore(
           lwConfig.getKeystores(), cmd.password, lwConfig.getAccountAddress());
-      return;
     }
 
-    // no private key source configured
-    throw new TronError("This is a witness node, but localWitnesses is null",
-        TronError.ErrCode.WITNESS_INIT);
+    // Load PQ keypairs independently so a node can host a mix of ECDSA and PQ
+    // SRs (e.g. during a rolling migration where some SRs have moved to PQ and
+    // others have not yet). The PQ side has its own account-address key
+    // (localPqWitness.accountAddress) so mixed-mode configs do not have to drop
+    // the legacy override for the ECDSA side.
+    LocalWitnesses pqWitnesses = null;
+    if (hasPqKeys) {
+      pqWitnesses = WitnessInitializer.buildPqWitnesses(
+          lwConfig.getPqKeyFiles(), lwConfig.getPqAccountAddress());
+    }
+
+    if (ecdsaWitnesses == null && pqWitnesses == null) {
+      // no private key source configured
+      throw new TronError("This is a witness node, but localWitnesses is null",
+          TronError.ErrCode.WITNESS_INIT);
+    }
+
+    if (ecdsaWitnesses != null && pqWitnesses != null) {
+      LocalWitnesses merged = new LocalWitnesses();
+      merged.setPrivateKeys(ecdsaWitnesses.getPrivateKeys());
+      merged.setPqKeypairs(pqWitnesses.getPqKeypairs());
+      // Carry both addresses so a node hosting one ECDSA SR + one PQ SR can
+      // match either schedule slot. Consumers consult the field that matches
+      // their signing path (ECDSA address for ECDSA sigs, PQ address for PQ).
+      merged.initWitnessAccountAddress(ecdsaWitnesses.getWitnessAccountAddress());
+      merged.initPqWitnessAccountAddress(pqWitnesses.getPqWitnessAccountAddress());
+      // one account address should authorise witness permission to only one key
+      merged.checkWitnessAddressConflict();
+      localWitnesses = merged;
+    } else if (ecdsaWitnesses != null) {
+      localWitnesses = ecdsaWitnesses;
+    } else {
+      localWitnesses = pqWitnesses;
+    }
   }
 
   @VisibleForTesting
@@ -967,15 +996,6 @@ public class Args extends CommonParameter {
     metricsConfig = null;
     eventConfig = null;
   }
-
-  // getProposalExpirationTime removed — logic moved to BlockConfig.fromConfig()
-
-  // getWitnessesFromConfig, createWitness, getAccountsFromConfig, createAccount
-  // removed — logic moved to applyGenesisConfig()
-
-  // getRateLimiterFromConfig removed — logic moved to applyRateLimiterConfig()
-
-  // getInetSocketAddress removed — use filterInetSocketAddress
 
   /**
    * Parse and optionally filter a list of address strings.

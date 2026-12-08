@@ -30,6 +30,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
+import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.prometheus.MetricKeys;
 import org.tron.common.prometheus.MetricLabels;
 import org.tron.common.runtime.TvmTestUtils;
@@ -145,6 +146,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
     ExecutorService originalPool = null;
     try {
       transactionsMsgHandler.init();
+      injectChainBaseManager(transactionsMsgHandler);
 
       PeerConnection peer = Mockito.mock(PeerConnection.class);
       TronNetDelegate tronNetDelegate = Mockito.mock(TronNetDelegate.class);
@@ -280,6 +282,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   @Test
   public void testResultClearedBeforeSmartContractQueued() throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    injectChainBaseManager(handler);
     try {
       PeerConnection peer = Mockito.mock(PeerConnection.class);
       Protocol.Transaction trx = TvmTestUtils.generateTriggerSmartContractAndGetTransaction(
@@ -311,6 +314,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   @Test
   public void testRejectedExecution() throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    injectChainBaseManager(handler);
     ExecutorService originalPool = null;
     try {
       ExecutorService mockPool = Mockito.mock(ExecutorService.class);
@@ -334,6 +338,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   @Test
   public void testCloseDuringProcessing() throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    injectChainBaseManager(handler);
     ExecutorService originalPool = null;
     try {
       Field closedField = TransactionsMsgHandler.class.getDeclaredField("isClosed");
@@ -387,6 +392,17 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       advInvRequest.put(item, 0L);
     }
     Mockito.when(peer.getAdvInvRequest()).thenReturn(advInvRequest);
+  }
+
+  private void injectChainBaseManager(TransactionsMsgHandler handler) {
+    ReflectUtils.setFieldValue(handler, "chainBaseManager", chainBaseManager);
+  }
+
+  private ChainBaseManager mockChainBaseManagerForAdmission() {
+    ChainBaseManager manager = Mockito.mock(ChainBaseManager.class);
+    Mockito.when(manager.getDynamicPropertiesStore())
+        .thenReturn(chainBaseManager.getDynamicPropertiesStore());
+    return manager;
   }
 
   private ExecutorService replaceTrxHandlePool(TransactionsMsgHandler handler, ExecutorService pool)
@@ -486,6 +502,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   public void testDuplicateTransactionRejected() throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
     handler.init();
+    injectChainBaseManager(handler);
     try {
       PeerConnection peer = Mockito.mock(PeerConnection.class);
 
@@ -533,6 +550,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   @Test
   public void testUnrequestedTransactionReportsTransactionId() throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    injectChainBaseManager(handler);
     try {
       PeerConnection peer = Mockito.mock(PeerConnection.class);
       Mockito.when(peer.getAdvInvRequest()).thenReturn(new ConcurrentHashMap<>());
@@ -654,6 +672,126 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   }
 
   @Test
+  public void testInvalidPqAuthSigRejected() throws Exception {
+    TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    handler.init();
+    injectChainBaseManager(handler);
+    // Activate a PQ scheme so the not-allowed gate passes and the size checks run.
+    long prevAllow = chainBaseManager.getDynamicPropertiesStore().getAllowFnDsa512();
+    chainBaseManager.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
+    try {
+      PeerConnection peer = Mockito.mock(PeerConnection.class);
+
+      BalanceContract.TransferContract transferContract = BalanceContract.TransferContract
+          .newBuilder()
+          .setAmount(10)
+          .setOwnerAddress(ByteString.copyFrom(ByteArray.fromHexString("121212a9cf")))
+          .setToAddress(ByteString.copyFrom(ByteArray.fromHexString("232323a9cf")))
+          .build();
+
+      int pk = PQSchemeRegistry.getPublicKeyLength(Protocol.PQScheme.FN_DSA_512);
+      int sig = PQSchemeRegistry.getSignatureLength(Protocol.PQScheme.FN_DSA_512);
+
+      // Known fields are legal, but nested unknown fields are rejected.
+      UnknownFieldSet unknown = UnknownFieldSet.newBuilder()
+          .addField(99, UnknownFieldSet.Field.newBuilder()
+              .addLengthDelimited(ByteString.copyFrom(new byte[4096])).build())
+          .build();
+      Protocol.PQAuthSig smuggled = Protocol.PQAuthSig.newBuilder()
+          .setScheme(Protocol.PQScheme.FN_DSA_512)
+          .setPublicKey(ByteString.copyFrom(new byte[pk]))
+          .setSignature(ByteString.copyFrom(new byte[sig]))
+          .setUnknownFields(unknown)
+          .build();
+      Protocol.Transaction smuggledTrx = Protocol.Transaction.newBuilder()
+          .setRawData(Protocol.Transaction.raw.newBuilder()
+              .setRefBlockNum(1)
+              .addContract(Protocol.Transaction.Contract.newBuilder()
+                  .setType(Protocol.Transaction.Contract.ContractType.TransferContract)
+                  .setParameter(Any.pack(transferContract)).build())
+              .build())
+          .addPqAuthSig(smuggled)
+          .build();
+      List<Protocol.Transaction> smuggledList = new ArrayList<>();
+      smuggledList.add(smuggledTrx);
+      stubAdvInvRequest(peer, new TransactionsMessage(smuggledList));
+      P2pException ex = Assert.assertThrows(P2pException.class,
+          () -> handler.processMessage(peer, new TransactionsMessage(smuggledList)));
+      Assert.assertEquals(TypeEnum.BAD_TRX, ex.getType());
+      Assert.assertTrue(ex.getMessage().contains("pq_auth_sig size is out of bounds"));
+
+      // oversized public_key for the declared scheme → also rejected.
+      Protocol.PQAuthSig oversized = Protocol.PQAuthSig.newBuilder()
+          .setScheme(Protocol.PQScheme.FN_DSA_512)
+          .setPublicKey(ByteString.copyFrom(new byte[pk + 1]))
+          .setSignature(ByteString.copyFrom(new byte[sig]))
+          .build();
+      Protocol.Transaction oversizedTrx = Protocol.Transaction.newBuilder()
+          .setRawData(Protocol.Transaction.raw.newBuilder()
+              .setRefBlockNum(2)
+              .addContract(Protocol.Transaction.Contract.newBuilder()
+                  .setType(Protocol.Transaction.Contract.ContractType.TransferContract)
+                  .setParameter(Any.pack(transferContract)).build())
+              .build())
+          .addPqAuthSig(oversized)
+          .build();
+      List<Protocol.Transaction> oversizedList = new ArrayList<>();
+      oversizedList.add(oversizedTrx);
+      stubAdvInvRequest(peer, new TransactionsMessage(oversizedList));
+      P2pException ex2 = Assert.assertThrows(P2pException.class,
+          () -> handler.processMessage(peer, new TransactionsMessage(oversizedList)));
+      Assert.assertEquals(TypeEnum.BAD_TRX, ex2.getType());
+      Assert.assertTrue(ex2.getMessage().contains("pq_auth_sig size is out of bounds"));
+    } finally {
+      chainBaseManager.getDynamicPropertiesStore().saveAllowFnDsa512(prevAllow);
+      handler.close();
+    }
+  }
+
+  @Test
+  public void testTooManySignaturesRejected() throws Exception {
+    TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    handler.init();
+    injectChainBaseManager(handler);
+    try {
+      PeerConnection peer = Mockito.mock(PeerConnection.class);
+
+      BalanceContract.TransferContract transferContract = BalanceContract.TransferContract
+          .newBuilder()
+          .setAmount(10)
+          .setOwnerAddress(ByteString.copyFrom(ByteArray.fromHexString("121212a9cf")))
+          .setToAddress(ByteString.copyFrom(ByteArray.fromHexString("232323a9cf")))
+          .build();
+
+      Protocol.Transaction.Builder builder = Protocol.Transaction.newBuilder()
+          .setRawData(Protocol.Transaction.raw.newBuilder()
+              .setRefBlockNum(3)
+              .addContract(Protocol.Transaction.Contract.newBuilder()
+                  .setType(Protocol.Transaction.Contract.ContractType.TransferContract)
+                  .setParameter(Any.pack(transferContract)).build())
+              .build());
+      for (int pqCount : new int[]{0, 1, 6}) {
+        builder.clearPqAuthSig().clearSignature();
+        for (int i = 0; i < pqCount; i++) {
+          builder.addPqAuthSig(Protocol.PQAuthSig.getDefaultInstance());
+        }
+        for (int i = pqCount; i < 6; i++) {
+          builder.addSignature(ByteString.EMPTY);
+        }
+        TransactionsMessage message = new TransactionsMessage(
+            Collections.singletonList(builder.build()));
+        stubAdvInvRequest(peer, message);
+        P2pException ex = Assert.assertThrows(P2pException.class,
+            () -> handler.processMessage(peer, message));
+        Assert.assertEquals(TypeEnum.BAD_TRX, ex.getType());
+        Assert.assertTrue(ex.getMessage().contains("total signature count is 6 exceeds 5"));
+      }
+    } finally {
+      handler.close();
+    }
+  }
+
+  @Test
   public void testDisabledDropMetricPreservesTransactionHandling() throws Exception {
     boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
     Args.getInstance().setMetricsPrometheusEnable(false);
@@ -702,7 +840,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       ReflectUtils.setFieldValue(adv, "fetchBlockService", Mockito.mock(FetchBlockService.class));
       setField(handler, "tronNetDelegate", delegate);
       setField(handler, "advService", adv);
-      setField(handler, "chainBaseManager", Mockito.mock(ChainBaseManager.class));
+      setField(handler, "chainBaseManager", mockChainBaseManagerForAdmission());
 
       List<Runnable> tasks = new ArrayList<>();
       ExecutorService pool = Mockito.mock(ExecutorService.class);
@@ -901,10 +1039,9 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       TronNetDelegate delegate = Mockito.mock(TronNetDelegate.class);
       Mockito.when(delegate.pushTransaction(Mockito.any())).thenReturn(true);
       AdvService advService = Mockito.mock(AdvService.class);
-      ChainBaseManager chainBaseManager = Mockito.mock(ChainBaseManager.class);
       setField(handler, "tronNetDelegate", delegate);
       setField(handler, "advService", advService);
-      setField(handler, "chainBaseManager", chainBaseManager);
+      setField(handler, "chainBaseManager", mockChainBaseManagerForAdmission());
 
       ExecutorService pool = Mockito.mock(ExecutorService.class);
       Future<?> submittedTask = Mockito.mock(Future.class);
@@ -1135,7 +1272,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       AdvService adv = Mockito.mock(AdvService.class);
       ReflectUtils.setFieldValue(handler, "tronNetDelegate", delegate);
       ReflectUtils.setFieldValue(handler, "advService", adv);
-      ReflectUtils.setFieldValue(handler, "chainBaseManager", Mockito.mock(ChainBaseManager.class));
+      ReflectUtils.setFieldValue(handler, "chainBaseManager", mockChainBaseManagerForAdmission());
       PeerConnection peer = Mockito.mock(PeerConnection.class);
       TransactionsMessage message = new TransactionsMessage(Collections.singletonList(input));
       stubAdvInvRequest(peer, message);

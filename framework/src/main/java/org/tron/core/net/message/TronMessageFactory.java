@@ -22,6 +22,10 @@ public class TronMessageFactory {
     boolean isException = false;
     try {
       byte type = data[0];
+      // Reject oversized hellos before copying the body.
+      if (type == MessageTypes.P2P_HELLO.asByte()) {
+        HelloMessage.checkRawSize(data.length - 1);
+      }
       byte[] rawData = ArrayUtils.subarray(data, 1, data.length);
       return create(type, rawData);
     } catch (final P2pException e) {
