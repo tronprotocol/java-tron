@@ -89,7 +89,9 @@ public class RelayService {
           .copyFrom(Args.getLocalWitnesses().getWitnessAccountAddress()) : null;
 
   private final ByteString pqWitnessAddress =
-      Args.getLocalWitnesses().getPqWitnessAccountAddress() != null ? ByteString
+      pqKeySize > 0 && PQSchemeRegistry.BLOCK_SCHEMES.contains(
+          Args.getLocalWitnesses().getPqKeypairs().get(0).getScheme())
+          && Args.getLocalWitnesses().getPqWitnessAccountAddress() != null ? ByteString
           .copyFrom(Args.getLocalWitnesses().getPqWitnessAccountAddress()) : null;
 
   private final int maxFastForwardNum = Args.getInstance().getMaxFastForwardNum();
@@ -107,7 +109,7 @@ public class RelayService {
         "Fast forward config, isWitness: {}, ecdsaKeySize: {}, pqKeySize: {}, fastForwardNodes: {}",
         parameter.isWitness(), ecdsaKeySize, pqKeySize, fastForwardNodes.size());
 
-    if (!parameter.isWitness() || (ecdsaKeySize == 0 && pqKeySize == 0)
+    if (!parameter.isWitness() || (ecdsaKeySize == 0 && pqWitnessAddress == null)
         || fastForwardNodes.isEmpty()) {
       return;
     }
@@ -174,6 +176,9 @@ public class RelayService {
       }
       PqKeypair kp = lw.getPqKeypairs().get(0);
       PQScheme scheme = kp.getScheme();
+      if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)) {
+        return;
+      }
       byte[] privKey = ByteArray.fromHexString(kp.getPrivateKey());
       byte[] pubKey = ByteArray.fromHexString(kp.getPublicKey());
       byte[] sig = PQSchemeRegistry.sign(scheme, privKey, digest);
@@ -284,7 +289,8 @@ public class RelayService {
   private boolean verifyPqAuthSig(byte[] digest, PQAuthSig pqAuthSig,
       ByteString witnessAddr, InetAddress remoteAddress) {
     PQScheme scheme = pqAuthSig.getScheme();
-    if (!manager.getDynamicPropertiesStore().isPqSchemeAllowed(scheme)) {
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)
+        || !manager.getDynamicPropertiesStore().isPqSchemeAllowed(scheme)) {
       logger.warn("HelloMessage from {}, pq_auth_sig scheme {} is not allowed on chain.",
           remoteAddress, scheme);
       return false;
@@ -350,7 +356,7 @@ public class RelayService {
   // True iff either of this node's witness identities is in the active schedule.
   private boolean isAnyLocalWitnessActive() {
     List<ByteString> active = witnessScheduleStore.getActiveWitnesses();
-    return (ecdsaWitnessAddress != null && active.contains(ecdsaWitnessAddress))
+    return (ecdsaKeySize > 0 && ecdsaWitnessAddress != null && active.contains(ecdsaWitnessAddress))
         || (pqWitnessAddress != null && active.contains(pqWitnessAddress));
   }
 

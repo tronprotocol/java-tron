@@ -719,7 +719,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
         throw new SignatureFormatException("pq_auth_sig contains unknown fields");
       }
       PQScheme scheme = witness.getScheme();
-      if (!dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
+      if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+          || !dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
         throw new PermissionException(scheme + " is not allowed");
       }
       byte[] pk = witness.getPublicKey().toByteArray();

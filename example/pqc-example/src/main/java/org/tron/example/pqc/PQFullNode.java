@@ -61,10 +61,9 @@ public class PQFullNode {
         .setLevel(ch.qos.logback.classic.Level.INFO);
 
     // ── 1. Derive the same deterministic keys used by PQWitnessNode ──────
-    PQSignature witnessKp = PQSchemeRegistry.fromSeed(
-        PQWitnessNode.PQ_SCHEME, PQWitnessNode.WITNESS_SEED);
+    PQSignature witnessKp = PQWitnessNode.deriveWitnessKey();
     Map<PQScheme, byte[]> userPubs = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       userPubs.put(scheme,
           PQSchemeRegistry.fromSeed(scheme, PQWitnessNode.USER_SEEDS.get(scheme))
               .getPublicKey());

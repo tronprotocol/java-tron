@@ -143,7 +143,7 @@ public class ConsensusService {
   }
 
   private static void requireSupportedPqScheme(PQScheme scheme) {
-    if (!PQSchemeRegistry.contains(scheme)) {
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)) {
       throw new TronError("unsupported PQ witness scheme: " + scheme,
           TronError.ErrCode.WITNESS_INIT);
     }
