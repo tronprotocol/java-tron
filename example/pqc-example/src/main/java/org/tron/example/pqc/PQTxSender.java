@@ -134,16 +134,16 @@ public class PQTxSender {
     Map<PQScheme, PQSignature> pqKeypairs = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTransferTps = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTrc20Tps = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       byte[] userSeed = new byte[PQSchemeRegistry.getSeedLength(scheme)];
       Arrays.fill(userSeed, (byte) 0x02);
       pqKeypairs.put(scheme, PQSchemeRegistry.fromSeed(scheme, userSeed));
       pqTransferTps.put(scheme,
           readTps("pqc." + tpsKey(scheme) + ".transfer.tps",
-              DEFAULT_PQ_TRANSFER_TPS.get(scheme)));
+              DEFAULT_PQ_TRANSFER_TPS.getOrDefault(scheme, 0d)));
       pqTrc20Tps.put(scheme,
           readTps("pqc." + tpsKey(scheme) + ".trc20.tps",
-              DEFAULT_PQ_TRC20_TPS.get(scheme)));
+              DEFAULT_PQ_TRC20_TPS.getOrDefault(scheme, 0d)));
     }
 
     ECKey ecdsaKey = ECKey.fromPrivate(

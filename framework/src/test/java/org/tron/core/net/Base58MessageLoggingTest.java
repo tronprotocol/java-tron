@@ -108,7 +108,7 @@ public class Base58MessageLoggingTest {
       Method process = P2pEventHandlerImpl.class.getDeclaredMethod("processMessage",
           PeerConnection.class, byte[].class);
       process.setAccessible(true);
-      byte[] payload = helloData(16384);
+      byte[] payload = helloData(HelloMessage.MAX_HELLO_MESSAGE_SIZE);
       byte[] message = new byte[payload.length + 1];
       message[0] = MessageTypes.P2P_HELLO.asByte();
       System.arraycopy(payload, 0, message, 1, payload.length);

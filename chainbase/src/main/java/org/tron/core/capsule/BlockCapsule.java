@@ -265,7 +265,8 @@ public class BlockCapsule implements ProtoCapsule<Block> {
     }
 
     PQScheme scheme = pqAuthSig.getScheme();
-    if (!dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)
+        || !dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
       throw new ValidateSignatureException("pq_auth_sig scheme " + scheme + " is not allowed");
     }
 
