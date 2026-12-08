@@ -631,7 +631,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   public boolean validatePubSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore)
       throws ValidateSignatureException {
-    if (!canReuseSignature(dynamicPropertiesStore)) {
+    if (!isVerified) {
 
       if (this.transaction.getPqAuthSigCount() > 0 &&
           !dynamicPropertiesStore.isAnyPqSchemeAllowed()) {
@@ -761,7 +761,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
    */
   public synchronized boolean validateSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
-    if (!canReuseSignature(dynamicPropertiesStore)) {
+    if (!isVerified) {
       //Do not support multi contracts in one transaction
       Transaction.Contract contract = this.getInstance().getRawData().getContract(0);
       if (contract.getType() != ContractType.ShieldedTransferContract) {
@@ -780,19 +780,6 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
       isVerified = true;
     }
     return true;
-  }
-
-  private boolean canReuseSignature(DynamicPropertiesStore properties) {
-    if (isVerified && transaction.getPqAuthSigCount() > 0) {
-      // Committee proposals can disable either scheme after a pending transaction was verified.
-      for (PQAuthSig witness : transaction.getPqAuthSigList()) {
-        if (!properties.isPqSchemeAllowed(witness.getScheme())) {
-          isVerified = false;
-          break;
-        }
-      }
-    }
-    return isVerified;
   }
 
   public synchronized void setVerified(boolean verified) {

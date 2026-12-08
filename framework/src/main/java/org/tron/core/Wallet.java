@@ -523,6 +523,17 @@ public class Wallet {
     trx.setTime(System.currentTimeMillis());
     Sha256Hash txID = trx.getTransactionId();
     try {
+      // Bound signature entry count before per-entry validation.
+      int totalSignCount = trx.getTotalSignatureCount();
+      int totalSignNum = chainBaseManager.getDynamicPropertiesStore().getTotalSignNum();
+      if (totalSignCount > totalSignNum) {
+        String info = "total signature count " + totalSignCount + " exceeds " + totalSignNum;
+        logger.warn(BROADCAST_TRANS_FAILED, txID, info);
+        return builder.setResult(false).setCode(response_code.SIGERROR)
+            .setMessage(ByteString.copyFromUtf8("Validate signature error: " + info))
+            .build();
+      }
+
       for (ByteString sig : signedTransaction.getSignatureList()) {
         if (!SignUtils.isValidLength(sig.size())) {
           Metrics.counterInc(MetricKeys.Counter.TX_REJECT, 1,
@@ -537,16 +548,6 @@ public class Wallet {
       }
 
       if (signedTransaction.getPqAuthSigCount() > 0) {
-        // Bound signature entry count before per-entry validation.
-        int totalSignCount = trx.getTotalSignatureCount();
-        int totalSignNum = chainBaseManager.getDynamicPropertiesStore().getTotalSignNum();
-        if (totalSignCount > totalSignNum) {
-          String info = "total signature count " + totalSignCount + " exceeds " + totalSignNum;
-          logger.warn(BROADCAST_TRANS_FAILED, txID, info);
-          return builder.setResult(false).setCode(response_code.SIGERROR)
-              .setMessage(ByteString.copyFromUtf8("Validate signature error: " + info))
-              .build();
-        }
         if (!chainBaseManager.getDynamicPropertiesStore().isAnyPqSchemeAllowed()) {
           String info = "pq_auth_sig not allowed: no post-quantum scheme is activated";
           logger.warn(BROADCAST_TRANS_FAILED, txID, info);

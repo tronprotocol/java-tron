@@ -230,11 +230,12 @@ public class WalletMockTest {
   }
 
   @Test
-  public void testBroadcastSignatureRejectionMetric() {
+  public void testBroadcastSignatureRejectionMetric() throws Exception {
     boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
     Args.getInstance().setMetricsPrometheusEnable(true);
     try {
       Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
       double before = rejectedTransactions(MetricLabels.Counter.TX_REJECT_API);
       double p2pBefore = rejectedTransactions(MetricLabels.Counter.TX_REJECT_P2P);
       int rejected = 0;
@@ -265,6 +266,7 @@ public class WalletMockTest {
     Args.getInstance().setMetricsPrometheusEnable(true);
     try {
       Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
       TronNetDelegate delegate = mock(TronNetDelegate.class);
       when(delegate.isBlockUnsolidified()).thenReturn(true);
       Field field = Wallet.class.getDeclaredField("tronNetDelegate");
@@ -288,7 +290,7 @@ public class WalletMockTest {
   }
 
   @Test
-  public void testBroadcastDisabledMetricPreservesSignatureRejection() {
+  public void testBroadcastDisabledMetricPreservesSignatureRejection() throws Exception {
     boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
     Args.getInstance().setMetricsPrometheusEnable(false);
     try {
@@ -296,7 +298,9 @@ public class WalletMockTest {
       Protocol.Transaction transaction = Protocol.Transaction.newBuilder()
           .addSignature(ByteString.copyFrom(new byte[69]))
           .build();
-      GrpcAPI.Return ret = new Wallet().broadcastTransaction(transaction);
+      Wallet wallet = new Wallet();
+      injectTotalSignNum(wallet, 5);
+      GrpcAPI.Return ret = wallet.broadcastTransaction(transaction);
       assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
       assertFalse(ret.getResult());
       assertEquals(before, rejectedTransactions(MetricLabels.Counter.TX_REJECT_API), 0);
@@ -374,7 +378,7 @@ public class WalletMockTest {
   }
 
   @Test
-  public void testBroadcastTxTooManyPqAuthSig() throws Exception {
+  public void testBroadcastTxTooManySignatures() throws Exception {
     Wallet wallet = new Wallet();
     TronNetDelegate tronNetDelegateMock = mock(TronNetDelegate.class);
     Field field = wallet.getClass().getDeclaredField("tronNetDelegate");
@@ -382,14 +386,19 @@ public class WalletMockTest {
     field.set(wallet, tronNetDelegateMock);
     injectTotalSignNum(wallet, 5);
 
-    // Empty PQ entries are bounded by the total signature count cap.
-    Protocol.Transaction.Builder builder = Protocol.Transaction.newBuilder();
-    for (int i = 0; i < 6; i++) {
-      builder.addPqAuthSig(Protocol.PQAuthSig.getDefaultInstance());
+    for (int pqCount : new int[]{0, 1, 6}) {
+      Protocol.Transaction.Builder builder = Protocol.Transaction.newBuilder();
+      for (int i = 0; i < pqCount; i++) {
+        builder.addPqAuthSig(Protocol.PQAuthSig.getDefaultInstance());
+      }
+      for (int i = pqCount; i < 6; i++) {
+        builder.addSignature(ByteString.EMPTY);
+      }
+      GrpcAPI.Return ret = wallet.broadcastTransaction(builder.build());
+      assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+      assertEquals("Validate signature error: total signature count 6 exceeds 5",
+          ret.getMessage().toStringUtf8());
     }
-    GrpcAPI.Return ret = wallet.broadcastTransaction(builder.build());
-    assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
-    assertTrue(ret.getMessage().toStringUtf8().contains("total signature count"));
 
     // rejected up front: tronNetDelegate must not be consulted
     Mockito.verify(tronNetDelegateMock, Mockito.never()).isBlockUnsolidified();

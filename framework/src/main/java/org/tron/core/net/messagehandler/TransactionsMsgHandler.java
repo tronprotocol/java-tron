@@ -175,6 +175,15 @@ public class TransactionsMsgHandler implements TronMsgHandler {
       }
     }
     for (Transaction trx : list) {
+      TransactionCapsule trxCap = new TransactionCapsule(trx);
+      // Bound signature entry count before per-entry validation.
+      int sigCount = trxCap.getTotalSignatureCount();
+      int totalSignNum = chainBaseManager.getDynamicPropertiesStore().getTotalSignNum();
+      if (sigCount > totalSignNum) {
+        throw new P2pException(TypeEnum.BAD_TRX, "tx " + trxCap.getTransactionId()
+            + " total signature count is " + sigCount + " exceeds " + totalSignNum);
+      }
+
       if (!hasValidSignatureLengths(trx)) {
         Metrics.counterInc(MetricKeys.Counter.TX_REJECT, 1,
             MetricLabels.Counter.TX_REJECT_P2P,
@@ -185,15 +194,7 @@ public class TransactionsMsgHandler implements TronMsgHandler {
       if (trx.getPqAuthSigCount() == 0) {
         continue;
       }
-      Sha256Hash id = new TransactionCapsule(trx).getTransactionId();
-      // Bound signature entry count before per-entry validation.
-      int sigCount = trx.getSignatureCount() + trx.getPqAuthSigCount();
-      int totalSignNum = chainBaseManager.getDynamicPropertiesStore().getTotalSignNum();
-      if (sigCount > totalSignNum) {
-        throw new P2pException(TypeEnum.BAD_TRX, "tx " + id
-            + " total signature count is " + sigCount + " exceeds " + totalSignNum);
-      }
-
+      Sha256Hash id = trxCap.getTransactionId();
       if (!chainBaseManager.getDynamicPropertiesStore().isAnyPqSchemeAllowed()) {
         String info = "pq_auth_sig not allowed: no post-quantum scheme is activated";
         throw new P2pException(TypeEnum.BAD_TRX, "tx " + id + " " + info);

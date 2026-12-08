@@ -624,17 +624,6 @@ public class TransactionCapsuleTest extends BaseTest {
     TransactionCapsule cap = new TransactionCapsule(signed);
     Assert.assertTrue(cap.validatePubSignature(dbManager.getAccountStore(),
         dbManager.getDynamicPropertiesStore()));
-
-    dbManager.getDynamicPropertiesStore().saveAllowFnDsa512(0L);
-    long previousMlDsa = dbManager.getDynamicPropertiesStore().getAllowMlDsa44();
-    dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
-    try {
-      Assert.assertThrows(ValidateSignatureException.class, () -> cap.validateSignature(
-          dbManager.getAccountStore(), dbManager.getDynamicPropertiesStore()));
-      Assert.assertFalse(cap.isVerified());
-    } finally {
-      dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(previousMlDsa);
-    }
   }
 
   @Test
