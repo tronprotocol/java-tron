@@ -324,7 +324,7 @@ public class WalletMockTest {
     field.setAccessible(true);
     field.set(wallet, tronNetDelegateMock);
 
-    // Single PQ signatures should reach the PQ size gate.
+    // Single PQ signatures should reach the per-entry validation.
     // A PQ scheme must be active, otherwise pq_auth_sig is rejected up front.
     DynamicPropertiesStore dps = injectTotalSignNum(wallet, 5);
     when(dps.isAnyPqSchemeAllowed()).thenReturn(true);
@@ -347,7 +347,22 @@ public class WalletMockTest {
         .build();
     GrpcAPI.Return ret = wallet.broadcastTransaction(smuggled);
     assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
-    assertTrue(ret.getMessage().toStringUtf8().contains("pq_auth_sig size is out of bounds"));
+    assertEquals("Validate signature error: invalid pq_auth_sig for transaction",
+        ret.getMessage().toStringUtf8());
+
+    Protocol.PQScheme blockOnly = Protocol.PQScheme.SLH_DSA_SHA2_128F;
+    Protocol.Transaction wrongScheme = Protocol.Transaction.newBuilder()
+        .addPqAuthSig(Protocol.PQAuthSig.newBuilder()
+            .setScheme(blockOnly)
+            .setPublicKey(ByteString.copyFrom(
+                new byte[PQSchemeRegistry.getPublicKeyLength(blockOnly)]))
+            .setSignature(ByteString.copyFrom(
+                new byte[PQSchemeRegistry.getSignatureLength(blockOnly)])))
+        .build();
+    ret = wallet.broadcastTransaction(wrongScheme);
+    assertEquals(GrpcAPI.Return.response_code.SIGERROR, ret.getCode());
+    assertEquals("Validate signature error: invalid pq_auth_sig for transaction",
+        ret.getMessage().toStringUtf8());
 
     // oversized public_key for the declared scheme → SIGERROR
     Protocol.Transaction oversized = Protocol.Transaction.newBuilder()

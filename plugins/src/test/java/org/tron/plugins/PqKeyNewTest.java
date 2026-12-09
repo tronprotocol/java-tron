@@ -2,6 +2,7 @@ package org.tron.plugins;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,10 +12,13 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collections;
 import java.util.Locale;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.tron.core.config.args.WitnessInitializer;
+import org.tron.core.exception.TronError;
 import picocli.CommandLine;
 
 public class PqKeyNewTest {
@@ -46,6 +50,37 @@ public class PqKeyNewTest {
     assertEquals("publicKey should be 2624 hex chars",
         2624, key.get("publicKey").asText().length());
     assertTrue("address should start with T", key.get("address").asText().startsWith("T"));
+  }
+
+  @Test
+  public void testNewSlhDsaWitnessKey() throws Exception {
+    File dir = tempFolder.newFolder("slh-dsa");
+    assertEquals(0, new CommandLine(new Toolkit()).execute("pq-key", "new",
+        "--scheme", "slh_dsa_sha2_128f", "--output-dir", dir.getAbsolutePath()));
+    File[] files = dir.listFiles();
+    assertNotNull(files);
+    assertEquals(1, files.length);
+    JsonNode key = MAPPER.readTree(files[0]);
+    assertEquals("SLH_DSA_SHA2_128F", key.get("scheme").asText());
+    assertEquals(96, key.get("seed").asText().length());
+    assertEquals(128, key.get("privateKey").asText().length());
+    assertEquals(64, key.get("publicKey").asText().length());
+    assertEquals(key.get("publicKey").asText(), WitnessInitializer.buildPqWitnesses(
+        Collections.singletonList(files[0].getAbsolutePath()), null)
+        .getPqKeypairs().get(0).getPublicKey());
+  }
+
+  @Test
+  public void smallSlhDsaKeyIsForTransactionsOnly() throws Exception {
+    File dir = tempFolder.newFolder("slh-small");
+    assertEquals(0, new CommandLine(new Toolkit()).execute("pq-key", "new",
+        "--scheme", "SLH_DSA_SHA2_128S", "--output-dir", dir.getAbsolutePath()));
+    File[] files = dir.listFiles();
+    assertNotNull(files);
+    assertEquals(1, files.length);
+    assertEquals("SLH_DSA_SHA2_128S", MAPPER.readTree(files[0]).get("scheme").asText());
+    assertThrows(TronError.class, () -> WitnessInitializer.buildPqWitnesses(
+        Collections.singletonList(files[0].getAbsolutePath()), null));
   }
 
   @Test

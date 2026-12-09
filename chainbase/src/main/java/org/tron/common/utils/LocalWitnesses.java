@@ -183,7 +183,7 @@ public class LocalWitnesses {
     }
     for (PqKeypair kp : pqKeypairs) {
       PQScheme scheme = kp.getScheme();
-      if (scheme == null || !PQSchemeRegistry.contains(scheme)) {
+      if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)) {
         throw new TronError("unsupported PQ signature scheme: " + scheme,
             TronError.ErrCode.WITNESS_INIT);
       }

@@ -35,8 +35,8 @@ import org.tron.protos.Protocol.Permission.PermissionType;
 
 /**
  * Demo witness node with PQ block production. Scheme is selected via
- * {@code -Dpqc.scheme} (FN_DSA_512 or ML_DSA_44, default FN_DSA_512) and must
- * match what {@link PQClient} / {@link PQFullNode} use.
+ * {@code -Dpqc.scheme} (a block signing scheme, default FN_DSA_512).
+ * {@link PQFullNode} uses the same setting to reproduce the genesis state.
  *
  * Starts an in-process TRON node configured with a PQC witness keypair and
  * a user account that holds a PQ owner permission — ready to receive
@@ -45,20 +45,14 @@ import org.tron.protos.Protocol.Permission.PermissionType;
  * Keypairs are derived from fixed seeds so PQClient can derive matching keys
  * without any out-of-band coordination.
  *
- * Usage:
- *   Terminal 1 — start this node:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQWitnessNode
- *   Terminal 2 — broadcast a PQC transaction:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQClient
+ * See {@link PQClient} for commands to produce 128f blocks and send a 128s transaction.
  */
 public class PQWitnessNode {
 
   /**
    * Active PQ scheme used for block production (witness signs blocks with this
    * scheme). Selectable via {@code -Dpqc.scheme}. The on-chain user account
-   * carries owner-permission keys for ALL registered PQ schemes, so PQTxSender
-   * can broadcast transactions signed by either scheme regardless of which one
-   * the witness uses to sign blocks.
+   * carries an owner-permission key for each supported transaction scheme.
    */
   static final PQScheme PQ_SCHEME = PQScheme.valueOf(
       System.getProperty("pqc.scheme", PQScheme.FN_DSA_512.name()));
@@ -99,18 +93,15 @@ public class PQWitnessNode {
     // ── 1. Derive deterministic keypairs ──────────────────────────────────
     // Active-scheme keypair drives block production; per-scheme user keypairs
     // populate the multi-key owner permission so transactions signed under any
-    // registered PQ scheme verify against the same on-chain account.
-    PQSignature witnessKp = PQSchemeRegistry.fromSeed(PQ_SCHEME, WITNESS_SEED);
+    // supported transaction scheme verify against the same on-chain account.
+    PQSignature witnessKp = deriveWitnessKey();
     Map<PQScheme, PQSignature> userKps = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       userKps.put(scheme, PQSchemeRegistry.fromSeed(scheme, USER_SEEDS.get(scheme)));
     }
-    PQSignature userKp = userKps.get(PQ_SCHEME);
 
     byte[] witnessPub  = witnessKp.getPublicKey();
     byte[] witnessAddr = witnessKp.getAddress();
-    byte[] userPub     = userKp.getPublicKey();
-    byte[] signerAddr  = userKp.getAddress();
 
     System.out.println("=== PQC Witness Node ===");
     System.out.println("Block-producing scheme:       " + PQ_SCHEME);
@@ -176,31 +167,32 @@ public class PQWitnessNode {
     Thread.currentThread().join(); // block until Ctrl-C
   }
 
+  static PQSignature deriveWitnessKey() {
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(PQ_SCHEME)) {
+      throw new IllegalArgumentException("Unsupported block signing scheme: " + PQ_SCHEME);
+    }
+    return PQSchemeRegistry.fromSeed(PQ_SCHEME, WITNESS_SEED);
+  }
+
   /**
    * Apply the PQ-specific pre-state that must exist on every node participating
    * in the demo network. Both PQWitnessNode and PQFullNode call this so their
    * genesis state matches before the first PQ block is produced / received.
    *
-   * <p>{@code userPubs} carries one public key per registered PQ scheme; the
+   * <p>{@code userPubs} carries one public key per transaction signing scheme; the
    * owner permission is built as a multi-key permission with threshold 1, so
-   * a single signature under any included scheme satisfies it. This lets
-   * PQTxSender send transactions signed by either FN-DSA-512 or ML-DSA-44
-   * against the same on-chain account.
+   * a single signature under any included scheme satisfies it.
+   * {@code PQTxSender} can use any of the corresponding private keys to sign transactions
+   * for the same account.
    */
   static void installPQGenesisState(Manager db, ChainBaseManager chain,
       byte[] witnessPub, Map<PQScheme, byte[]> userPubs) {
     byte[] witnessAddr = PQSchemeRegistry.computeAddress(PQ_SCHEME, witnessPub);
     ByteString witnessAddrBs = ByteString.copyFrom(witnessAddr);
 
-    // Activate every registered PQ scheme so transactions signed under any of
-    // them are accepted by the verifier.
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
-      if (scheme == PQScheme.ML_DSA_44) {
-        db.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
-      } else if (scheme == PQScheme.FN_DSA_512) {
-        db.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
-      }
-    }
+    db.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
+    db.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
+    db.getDynamicPropertiesStore().saveAllowSlhDsa(1L);
     db.getDynamicPropertiesStore().saveAllowMultiSign(1L);
 
     // Witness account with PQ witness permission for the block-producing scheme.
@@ -223,7 +215,7 @@ public class PQWitnessNode {
     chain.getWitnessScheduleStore().saveActiveWitnesses(new ArrayList<>());
     chain.addWitness(witnessAddrBs);
 
-    // User account with one owner-permission key per registered PQ scheme.
+    // User account with one owner-permission key per transaction signing scheme.
     // Threshold 1 ⇒ a single signature under any included scheme passes.
     Permission.Builder userOwnerPerm = Permission.newBuilder()
         .setType(PermissionType.Owner).setPermissionName("owner").setThreshold(1);
