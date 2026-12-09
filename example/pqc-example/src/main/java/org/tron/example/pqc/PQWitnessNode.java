@@ -181,9 +181,9 @@ public class PQWitnessNode {
    *
    * <p>{@code userPubs} carries one public key per transaction signing scheme; the
    * owner permission is built as a multi-key permission with threshold 1, so
-   * a single signature under any included scheme satisfies it. This lets
-   * PQTxSender send transactions signed by either FN-DSA-512 or ML-DSA-44
-   * against the same on-chain account.
+   * a single signature under any included scheme satisfies it.
+   * {@code PQTxSender} can use any of the corresponding private keys to sign transactions
+   * for the same account.
    */
   static void installPQGenesisState(Manager db, ChainBaseManager chain,
       byte[] witnessPub, Map<PQScheme, byte[]> userPubs) {

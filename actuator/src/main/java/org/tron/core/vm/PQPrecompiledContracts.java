@@ -50,14 +50,12 @@ public class PQPrecompiledContracts {
       FNDSA512.SIGNATURE_MAX_LENGTH - FNDSA512.SIGNATURE_HEADER_LENGTH;
 
   /**
-   * Per-signature energy for the two batch validators
-   * ({@code BatchValidateFnDsa512}, {@code BatchValidateMlDsa44}).
-   * {@code ValidateMultiPQSig} reuses these directly since its per-entry crypto
-   * is identical.
+   * {@code BatchValidateFnDsa512} and {@code BatchValidateMlDsa44} each charge
+   * 2,400 energy per signature. {@code BatchValidateSlhDsaSha2128s} charges 24,000
+   * energy per signature. {@code ValidateMultiPQSig} uses the same rates for its PQ entries.
    */
   static final int FNDSA512_ENERGY_PER_SIGN = 2400;
   static final int MLDSA44_ENERGY_PER_SIGN = 2400;
-  // Nile test prices, calibrated relative to ML-DSA-44 verification.
   static final int SLHDSA_ENERGY_PER_SIGN = 24_000;
 
   /**
