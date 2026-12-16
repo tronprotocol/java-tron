@@ -240,12 +240,27 @@ Thank you for considering to help out with the source code! If you'd like to con
 
 # Integrity Check
 
-- After January 3, 2023, the release files will be signed using a GPG key pair, and the correctness of the signature will be verified using the following public key:
+Release files are signed with a GPG key pair. Verify the signature with the public key for the release:
+
+- After January 3, 2023, up to and including GreatVoyage-v4.8.3:
   ```
   pub: 1254 F859 D2B1 BD9F 66E7 107D F859 BCB4 4A28 290B
   uid: build@tron.network
   ```
-- `start.sh` only accepts release jars signed by this key, whose fingerprint is written into the script. This protects against tampered release files, but not against a compromise of this repository, which hosts both the script and the release files: a `start.sh` taken from a compromised repository could carry a different fingerprint.
+- After GreatVoyage-v4.8.3 (primary key, its subkey signs the release files):
+  ```
+  pub: BA43 1550 0630 2BA1 9A86 3ACD A7B0 5B5C 00C4 20EB
+  uid: build@tron.network
+  ```
+
+The new key is confirmed by a [migration statement](./docs/release-key-migration-statement.asc) signed with the old key. To verify it, download the file and run:
+
+```
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 1254F859D2B1BD9F66E7107DF859BCB44A28290B
+gpg --verify release-key-migration-statement.asc
+```
+
+The output should contain `Good signature` and the fingerprint of the old key.
 
 # License
 
