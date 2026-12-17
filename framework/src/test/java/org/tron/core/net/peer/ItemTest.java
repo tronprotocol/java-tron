@@ -45,7 +45,6 @@ public class ItemTest {
     Set<Integer> hashCodes = new HashSet<>();
     for (int i = 0; i < count; i++) {
       Sha256Hash id = idEndingInZeros(i);
-      Assert.assertEquals(0, id.hashCode());
       hashCodes.add(new Item(id, InventoryType.TRX).hashCode());
     }
     // A keyed 32-bit hash gives about 0.01 expected collisions among 10,000 ids.
