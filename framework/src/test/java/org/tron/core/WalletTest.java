@@ -1165,6 +1165,22 @@ public class WalletTest extends BaseTest {
   }
 
   @Test
+  public void testSlhDsaChainParametersAreIndependent() {
+    DynamicPropertiesStore store = dbManager.getDynamicPropertiesStore();
+    long previous = store.getAllowTvmSlhDsa();
+    try {
+      store.saveAllowTvmSlhDsa(1);
+      Protocol.ChainParameters params = wallet.getChainParameters();
+      Assert.assertTrue(params.getChainParameterList().stream().anyMatch(
+          p -> "getAllowSlhDsa".equals(p.getKey()) && p.getValue() == 0));
+      Assert.assertTrue(params.getChainParameterList().stream().anyMatch(
+          p -> "getAllowTvmSlhDsa".equals(p.getKey()) && p.getValue() == 1));
+    } finally {
+      store.saveAllowTvmSlhDsa(previous);
+    }
+  }
+
+  @Test
   public void testGetCloseExchangeChainParameter() {
     Protocol.ChainParameters params = wallet.getChainParameters();
     // CLOSE_EXCHANGE adds one ProposalType and one chain parameter, keeping the +2 invariant.
