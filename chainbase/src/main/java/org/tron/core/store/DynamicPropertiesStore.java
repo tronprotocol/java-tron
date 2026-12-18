@@ -270,6 +270,7 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
   private static final byte[] ALLOW_ML_DSA_44 = "ALLOW_ML_DSA_44".getBytes();
 
   private static final byte[] ALLOW_SLH_DSA = "ALLOW_SLH_DSA".getBytes();
+  private static final byte[] ALLOW_TVM_SLH_DSA = "ALLOW_TVM_SLH_DSA".getBytes();
 
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE = "ALLOW_OPTIMIZE_TVM_STORAGE".getBytes();
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE_KEY =
@@ -3178,12 +3179,23 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
     return getAllowSlhDsa() == 1L;
   }
 
+  public long getAllowTvmSlhDsa() {
+    return Optional.ofNullable(getUnchecked(ALLOW_TVM_SLH_DSA))
+        .map(BytesCapsule::getData)
+        .map(ByteArray::toLong)
+        .orElse(0L);
+  }
+
+  public void saveAllowTvmSlhDsa(long value) {
+    this.put(ALLOW_TVM_SLH_DSA, new BytesCapsule(ByteArray.fromLong(value)));
+  }
+
   /** Returns whether transactions may carry a post-quantum signature. */
   public boolean isAnyPqSchemeAllowed() {
     return PQSchemeRegistry.TRANSACTION_SCHEMES.stream().anyMatch(this::isPqSchemeAllowed);
   }
 
-  /** Both SLH parameter sets share proposal 1002. Callers also enforce the signing role. */
+  /** Native signatures only. Callers also enforce the signing role. */
   public boolean isPqSchemeAllowed(PQScheme scheme) {
     if (scheme == null) {
       return false;

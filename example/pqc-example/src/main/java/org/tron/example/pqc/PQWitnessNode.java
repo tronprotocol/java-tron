@@ -193,6 +193,7 @@ public class PQWitnessNode {
     db.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
     db.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
     db.getDynamicPropertiesStore().saveAllowSlhDsa(1L);
+    db.getDynamicPropertiesStore().saveAllowTvmSlhDsa(1L);
     db.getDynamicPropertiesStore().saveAllowMultiSign(1L);
 
     // Witness account with PQ witness permission for the block-producing scheme.
