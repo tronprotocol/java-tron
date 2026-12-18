@@ -46,6 +46,7 @@ public class VMConfig {
     public boolean allowHardenResourceCalculation;
     public boolean allowFnDsa512;
     public boolean allowMlDsa44;
+    public boolean allowSlhDsa;
     public boolean allowStrictEcdsaValidation;
     public boolean allowOptimizeTvmStorageKey;
     public boolean allowTvmVotePowerOptimization;
@@ -212,6 +213,10 @@ public class VMConfig {
     globalSnapshot.allowMlDsa44 = allow == 1;
   }
 
+  public static void initAllowSlhDsa(long allow) {
+    globalSnapshot.allowSlhDsa = allow == 1;
+  }
+
   public static void initAllowOptimizeTvmStorageKey(long allow) {
     globalSnapshot.allowOptimizeTvmStorageKey = allow == 1;
   }
@@ -354,6 +359,10 @@ public class VMConfig {
 
   public static boolean allowFnDsa512() {
     return current().allowFnDsa512;
+  }
+
+  public static boolean allowSlhDsa() {
+    return current().allowSlhDsa;
   }
 
   public static boolean allowMlDsa44() {

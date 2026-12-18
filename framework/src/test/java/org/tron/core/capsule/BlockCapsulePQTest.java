@@ -13,7 +13,10 @@ import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.pqc.FNDSA512;
 import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.PQSignature;
+import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.utils.Sha256Hash;
+import org.tron.consensus.base.Param;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.protos.Protocol.Account;
@@ -56,6 +59,7 @@ public class BlockCapsulePQTest extends BaseTest {
   public void resetPqFlags() {
     dbManager.getDynamicPropertiesStore().saveAllowFnDsa512(0L);
     dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(0L);
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsa(0L);
   }
 
   /**
@@ -296,6 +300,49 @@ public class BlockCapsulePQTest extends BaseTest {
         .setSignature(ByteString.copyFrom(sig))
         .build());
     Assert.assertTrue(block.validateSignature(
+        dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+  }
+
+  @Test
+  public void fastSlhBlockRequiresSharedProposal() throws Exception {
+    PQSignature key = PQSchemeRegistry.fromSeed(PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
+    dbManager.getDynamicPropertiesStore().saveAllowMultiSign(1L);
+    dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
+    dbManager.getAccountStore().put(witnessAddress, buildWitnessAccount(key.getAddress()));
+    Param.Miner miner = Param.getInstance().new Miner(key.getScheme(), key.getPrivateKey(),
+        key.getPublicKey(), ByteString.copyFrom(key.getAddress()),
+        ByteString.copyFrom(witnessAddress));
+    long slot = dbManager.getChainBaseManager().getHeadBlockTimeStamp() + 3000;
+    Assert.assertNull(dbManager.generateBlock(miner, slot, Long.MAX_VALUE));
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsa(1L);
+    BlockCapsule produced = dbManager.generateBlock(miner, slot, Long.MAX_VALUE);
+    Assert.assertNotNull(produced);
+    // Parse the produced block again, as a receiving node would do.
+    BlockCapsule block = new BlockCapsule(produced.getInstance().toByteArray());
+    Assert.assertEquals(key.getScheme(),
+        block.getInstance().getBlockHeader().getPqAuthSig().getScheme());
+    Assert.assertTrue(block.validateSignature(
+        dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+    Assert.assertEquals(PQSchemeRegistry.computePQAuthSigWireSize(key.getScheme()),
+        block.getInstance().getBlockHeader().getSerializedSize()
+            - block.getInstance().getBlockHeader().toBuilder().clearPqAuthSig()
+                .build().getSerializedSize());
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsa(0L);
+    Assert.assertThrows(ValidateSignatureException.class, () -> block.validateSignature(
+        dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+  }
+
+  @Test
+  public void smallSlhBlockIsRejectedWithSharedProposalActive() throws Exception {
+    SLHDSA key = new SLHDSA();
+    dbManager.getDynamicPropertiesStore().saveAllowMultiSign(1L);
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsa(1L);
+    dbManager.getAccountStore().put(witnessAddress, buildWitnessAccount(key.getAddress()));
+    BlockCapsule block = buildUnsignedBlock(new byte[32]);
+    block.setPqAuthSig(PQAuthSig.newBuilder().setScheme(key.getScheme())
+        .setPublicKey(ByteString.copyFrom(key.getPublicKey()))
+        .setSignature(ByteString.copyFrom(key.sign(block.getRawHashBytes()))).build());
+    Assert.assertThrows(ValidateSignatureException.class, () -> block.validateSignature(
         dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
   }
 

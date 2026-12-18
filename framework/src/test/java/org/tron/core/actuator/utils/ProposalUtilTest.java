@@ -15,8 +15,10 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
+import org.mockito.Mockito;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
+import org.tron.common.runtime.vm.DataWord;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ForkController;
 import org.tron.core.Constant;
@@ -28,8 +30,11 @@ import org.tron.core.config.args.Args;
 import org.tron.core.consensus.ProposalService;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.store.DynamicPropertiesStore;
+import org.tron.core.store.StoreFactory;
 import org.tron.core.utils.ProposalUtil;
 import org.tron.core.utils.ProposalUtil.ProposalType;
+import org.tron.core.vm.PrecompiledContracts;
+import org.tron.core.vm.config.ConfigLoader;
 import org.tron.protos.Protocol;
 
 @Slf4j(topic = "actuator")
@@ -1043,9 +1048,14 @@ public class ProposalUtilTest extends BaseTest {
   public void blockVersionCheck() {
     Assert.assertEquals(39, ForkBlockVersionEnum.VERSION_4_8_2_4.getValue());
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_3.getValue());
-    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
-    Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertSame(ForkBlockVersionEnum.VERSION_4_8_3_PQ1,
+        ForkBlockVersionEnum.getForkBlockVersionEnum(41));
+    Assert.assertEquals(42, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertSame(ForkBlockVersionEnum.VERSION_4_8_3_PQ2,
+        ForkBlockVersionEnum.getForkBlockVersionEnum(Parameter.ChainConstant.BLOCK_VERSION));
+    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
+    Assert.assertEquals(80, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getHardForkRate());
     Assert.assertEquals(80, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getHardForkRate());
     Assert.assertEquals(1000L, ProposalType.ALLOW_FN_DSA_512.getCode());
     Assert.assertEquals(1001L, ProposalType.ALLOW_ML_DSA_44.getCode());
@@ -1111,6 +1121,59 @@ public class ProposalUtilTest extends BaseTest {
       Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
     }
     dynamicPropertiesStore.saveAllowFnDsa512(0L);
+  }
+
+  @Test
+  public void slhProposalsRequirePq2AndChangeStateIndependently() throws Exception {
+    ForkController fork = Mockito.mock(ForkController.class);
+    long nativeCode = ProposalType.ALLOW_SLH_DSA.getCode();
+    long tvmCode = ProposalType.ALLOW_TVM_SLH_DSA.getCode();
+    assertEquals(1002L, nativeCode);
+    assertEquals(1003L, tvmCode);
+    for (long code : new long[]{nativeCode, tvmCode}) {
+      assertThrows(ContractValidateException.class,
+          () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1));
+    }
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    ConfigLoader.disable = false;
+    try {
+      assertSlhState(false, false);
+      applySlhProposal(fork, nativeCode, 1);
+      assertSlhState(true, false);
+      applySlhProposal(fork, tvmCode, 1);
+      assertSlhState(true, true);
+      applySlhProposal(fork, nativeCode, 0);
+      assertSlhState(false, true);
+      applySlhProposal(fork, tvmCode, 0);
+      assertSlhState(false, false);
+    } finally {
+      dynamicPropertiesStore.saveAllowSlhDsa(0);
+      dynamicPropertiesStore.saveAllowTvmSlhDsa(0);
+    }
+  }
+
+  private void applySlhProposal(ForkController fork, long code, long value)
+      throws ContractValidateException {
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
+    ProposalUtil.validator(dynamicPropertiesStore, fork, code, value);
+    ProposalCapsule proposal = new ProposalCapsule(Protocol.Proposal.newBuilder()
+        .putParameters(code, value).build());
+    Assert.assertTrue(ProposalService.process(dbManager, proposal));
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, value));
+  }
+
+  private void assertSlhState(boolean nativeEnabled, boolean tvmEnabled) {
+    assertEquals(nativeEnabled, dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128S));
+    assertEquals(nativeEnabled, dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128F));
+    ConfigLoader.load(StoreFactory.getInstance(), false);
+    for (int address : new int[]{0x0200001a, 0x0200001b, 0x0200001c}) {
+      assertEquals(tvmEnabled, PrecompiledContracts.getContractForAddress(
+          new DataWord(address)) != null);
+    }
   }
 
   @Test

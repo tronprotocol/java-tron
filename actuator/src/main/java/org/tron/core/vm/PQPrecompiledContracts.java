@@ -19,7 +19,6 @@ import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
 import org.tron.common.crypto.pqc.FNDSA512;
-import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.math.StrictMathWrapper;
@@ -51,13 +50,13 @@ public class PQPrecompiledContracts {
       FNDSA512.SIGNATURE_MAX_LENGTH - FNDSA512.SIGNATURE_HEADER_LENGTH;
 
   /**
-   * Per-signature energy for the two batch validators
-   * ({@code BatchValidateFnDsa512}, {@code BatchValidateMlDsa44}).
-   * {@code ValidateMultiPQSig} reuses these directly since its per-entry crypto
-   * is identical.
+   * {@code BatchValidateFnDsa512} and {@code BatchValidateMlDsa44} each charge
+   * 2,400 energy per signature. {@code BatchValidateSlhDsaSha2128s} charges 24,000
+   * energy per signature. {@code ValidateMultiPQSig} uses the same rates for its PQ entries.
    */
   static final int FNDSA512_ENERGY_PER_SIGN = 2400;
   static final int MLDSA44_ENERGY_PER_SIGN = 2400;
+  static final int SLHDSA_ENERGY_PER_SIGN = 24_000;
 
   /**
    * Best-effort cancellation of all submitted batch-verify tasks. Tasks that
@@ -433,27 +432,46 @@ public class PQPrecompiledContracts {
    * only accepts the standard form; we pay the per-call {@code ExpandA}
    * cost so 1312 B Dilithium-2 keys work unchanged.
    */
-  public static class VerifyMlDsa44 extends PrecompiledContracts.PrecompiledContract {
+  public static class VerifyMlDsa44 extends FixedLengthVerify {
+    public VerifyMlDsa44() {
+      super(PQScheme.ML_DSA_44, 3000);
+    }
+  }
 
-    private static final int INPUT_LEN =
-        MSG_LEN + MLDSA44.SIGNATURE_LENGTH + MLDSA44.PUBLIC_KEY_LENGTH;
-    private static final long ENERGY = 3000;
+  public static class VerifySlhDsaSha2128s extends FixedLengthVerify {
+    public VerifySlhDsaSha2128s() {
+      super(PQScheme.SLH_DSA_SHA2_128S, 30_000);
+    }
+  }
+
+  private abstract static class FixedLengthVerify extends PrecompiledContracts.PrecompiledContract {
+    private final PQScheme scheme;
+    private final int energy;
+    private final int signatureEnd;
+    private final int inputLength;
+
+    FixedLengthVerify(PQScheme scheme, int energy) {
+      this.scheme = scheme;
+      this.energy = energy;
+      signatureEnd = MSG_LEN + PQSchemeRegistry.getSignatureLength(scheme);
+      inputLength = signatureEnd + PQSchemeRegistry.getPublicKeyLength(scheme);
+    }
 
     @Override
     public long getEnergyForData(byte[] data) {
-      return ENERGY;
+      return energy;
     }
 
     @Override
     public Pair<Boolean, byte[]> execute(byte[] data) {
-      if (data == null || data.length != INPUT_LEN) {
+      if (data == null || data.length != inputLength) {
         return Pair.of(true, DataWord.ZERO().getData());
       }
       try {
         byte[] msg = copyOfRange(data, 0, MSG_LEN);
-        byte[] sig = copyOfRange(data, MSG_LEN, MSG_LEN + MLDSA44.SIGNATURE_LENGTH);
-        byte[] pk = copyOfRange(data, MSG_LEN + MLDSA44.SIGNATURE_LENGTH, INPUT_LEN);
-        boolean ok = MLDSA44.verify(pk, msg, sig);
+        byte[] sig = copyOfRange(data, MSG_LEN, signatureEnd);
+        byte[] pk = copyOfRange(data, signatureEnd, inputLength);
+        boolean ok = PQSchemeRegistry.verify(scheme, pk, msg, sig);
         return Pair.of(true,
             ok ? DataWord.ONE().getData() : DataWord.ZERO().getData());
       } catch (Throwable t) {
@@ -469,14 +487,35 @@ public class PQPrecompiledContracts {
    * Same ABI shape as 0x02000017, with sigs 2420 B and pks 1312 B.
    * {@code MAX_SIZE = 16}; energy is {@code cnt × 2400}.
    */
-  public static class BatchValidateMlDsa44 extends PrecompiledContracts.PrecompiledContract {
+  public static class BatchValidateMlDsa44 extends FixedLengthBatchVerify {
+    private static final ExecutorService WORKERS = ExecutorServiceManager.newFixedThreadPool(
+        "pq-batch-validate-mldsa44", Runtime.getRuntime().availableProcessors() / 2 + 1);
 
-    private static final ExecutorService workers;
-    private static final String workersName = "pq-batch-validate-mldsa44";
+    public BatchValidateMlDsa44() {
+      super(PQScheme.ML_DSA_44, MLDSA44_ENERGY_PER_SIGN, WORKERS);
+    }
+  }
 
-    static {
-      workers = ExecutorServiceManager.newFixedThreadPool(workersName,
-          Runtime.getRuntime().availableProcessors() / 2 + 1);
+  public static class BatchValidateSlhDsaSha2128s extends FixedLengthBatchVerify {
+    private static final ExecutorService WORKERS = ExecutorServiceManager.newFixedThreadPool(
+        "pq-batch-validate-slhdsa128s", Runtime.getRuntime().availableProcessors() / 2 + 1);
+
+    public BatchValidateSlhDsaSha2128s() {
+      super(PQScheme.SLH_DSA_SHA2_128S, SLHDSA_ENERGY_PER_SIGN, WORKERS);
+    }
+  }
+
+  private abstract static class FixedLengthBatchVerify
+      extends PrecompiledContracts.PrecompiledContract {
+
+    private final PQScheme scheme;
+    private final int energyPerSign;
+    private final ExecutorService workers;
+
+    FixedLengthBatchVerify(PQScheme scheme, int energyPerSign, ExecutorService workers) {
+      this.scheme = scheme;
+      this.energyPerSign = energyPerSign;
+      this.workers = workers;
     }
 
     private static final int MAX_SIZE = 16;
@@ -489,9 +528,9 @@ public class PQPrecompiledContracts {
         DataWord[] words = DataWord.parseArray(data);
         int cnt = words[words[1].intValueSafe() / WORD_SIZE].intValueSafe();
         int effectiveCnt = cnt > MAX_SIZE ? MAX_SIZE : cnt;
-        return (long) effectiveCnt * MLDSA44_ENERGY_PER_SIGN;
+        return (long) effectiveCnt * energyPerSign;
       } catch (Throwable t) {
-        return (long) MAX_SIZE * MLDSA44_ENERGY_PER_SIGN;
+        return (long) MAX_SIZE * energyPerSign;
       }
     }
 
@@ -568,8 +607,8 @@ public class PQPrecompiledContracts {
 
         if (!withNoTimeout) {
           cancelAll(futures);
-          logger.info("BatchValidateMlDsa44 timeout");
-          throw Program.Exception.notEnoughTime("call BatchValidateMlDsa44 precompile method");
+          logger.info("{} batch verification timed out", scheme);
+          throw Program.Exception.notEnoughTime("call " + getClass().getSimpleName() + " precompile method");
         }
 
         for (Future<PqVerifyResult> future : futures) {
@@ -582,24 +621,24 @@ public class PQPrecompiledContracts {
       return Pair.of(true, res);
     }
 
-    private static boolean verifyOne(byte[] sig, byte[] pk, byte[] hash, byte[] expectedAddr) {
-      if (pk == null || pk.length != MLDSA44.PUBLIC_KEY_LENGTH
-          || sig == null || sig.length != MLDSA44.SIGNATURE_LENGTH) {
+    private boolean verifyOne(byte[] sig, byte[] pk, byte[] hash, byte[] expectedAddr) {
+      if (pk == null || pk.length != PQSchemeRegistry.getPublicKeyLength(scheme)
+          || sig == null || sig.length != PQSchemeRegistry.getSignatureLength(scheme)) {
         return false;
       }
       try {
-        byte[] derived = PQSchemeRegistry.computeAddress(PQScheme.ML_DSA_44, pk);
+        byte[] derived = PQSchemeRegistry.computeAddress(scheme, pk);
         if (!DataWord.equalAddressByteArray(derived, expectedAddr)) {
           return false;
         }
-        return MLDSA44.verify(pk, hash, sig);
+        return PQSchemeRegistry.verify(scheme, pk, hash, sig);
       } catch (Throwable t) {
         return false;
       }
     }
 
     @AllArgsConstructor
-    private static class PqVerifyTask implements Callable<PqVerifyResult> {
+    private class PqVerifyTask implements Callable<PqVerifyResult> {
 
       private CountDownLatch countDownLatch;
       private byte[] hash;
@@ -668,8 +707,6 @@ public class PQPrecompiledContracts {
     private static final int ECDSA_ENERGY_PER_SIGN = 1500;
     private static final int WORST_PQ_ENERGY =
         StrictMathWrapper.max(FNDSA512_ENERGY_PER_SIGN, MLDSA44_ENERGY_PER_SIGN);
-    private static final int WORST_ENERGY_PER_SIGN =
-        StrictMathWrapper.max(ECDSA_ENERGY_PER_SIGN, WORST_PQ_ENERGY);
     private static final int MAX_SIZE = 5;
     // address, permissionId, data, ecdsaOff, schemeOff, pqSigOff, pqPkOff.
     private static final int ABI_HEAD_WORDS = 7;
@@ -680,11 +717,16 @@ public class PQPrecompiledContracts {
       EnumMap<PQScheme, Integer> m = new EnumMap<>(PQScheme.class);
       m.put(PQScheme.FN_DSA_512, FNDSA512_ENERGY_PER_SIGN);
       m.put(PQScheme.ML_DSA_44, MLDSA44_ENERGY_PER_SIGN);
+      m.put(PQScheme.SLH_DSA_SHA2_128S, SLHDSA_ENERGY_PER_SIGN);
       PQ_ENERGY = m;
     }
 
     @Override
     public long getEnergyForData(byte[] data) {
+      // Preserve historical prices for malformed calldata and tag 3 before activation.
+      boolean allowSlhDsa = VMConfig.allowSlhDsa();
+      int worstPqEnergy = allowSlhDsa ? SLHDSA_ENERGY_PER_SIGN : WORST_PQ_ENERGY;
+      int worstEnergy = StrictMathWrapper.max(ECDSA_ENERGY_PER_SIGN, worstPqEnergy);
       try {
         DataWord[] words = DataWord.parseArray(data);
         int ecdsaCnt = words[words[3].intValueSafe() / WORD_SIZE].intValueSafe();
@@ -694,18 +736,21 @@ public class PQPrecompiledContracts {
         // but MAX_VALUE + MAX_VALUE overflows int. Use long for the sum.
         long totalCnt = (long) ecdsaCnt + (long) pqCnt;
         if (totalCnt > MAX_SIZE) {
-          return (long) MAX_SIZE * WORST_ENERGY_PER_SIGN;
+          return (long) MAX_SIZE * worstEnergy;
         }
         long energy = (long) ecdsaCnt * ECDSA_ENERGY_PER_SIGN;
         for (int i = 0; i < pqCnt; i++) {
           int tag = words[schemeOff + 1 + i].intValueSafe();
           PQScheme s = PQScheme.forNumber(tag);
           Integer cost = s == null ? null : PQ_ENERGY.get(s);
-          energy += cost == null ? WORST_PQ_ENERGY : cost;
+          if (cost == null || (s == PQScheme.SLH_DSA_SHA2_128S && !allowSlhDsa)) {
+            cost = worstPqEnergy;
+          }
+          energy += cost;
         }
         return energy;
       } catch (Throwable t) {
-        return (long) MAX_SIZE * WORST_ENERGY_PER_SIGN;
+        return (long) MAX_SIZE * worstEnergy;
       }
     }
 
@@ -795,11 +840,12 @@ public class PQPrecompiledContracts {
         for (int i = 0; i < schemes.length; i++) {
           PQScheme scheme = PQScheme.forNumber(schemes[i]);
           if (scheme == null || scheme == PQScheme.UNKNOWN_PQ_SCHEME
-              || !PQSchemeRegistry.contains(scheme)) {
+              || !PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+              || (scheme == PQScheme.SLH_DSA_SHA2_128S && !VMConfig.allowSlhDsa())) {
             return Pair.of(false, EMPTY_BYTE_ARRAY);
           }
           // Per-entry runtime gate: the scheme's proposal must be active even
-          // though 0x0200001a was registered under (allowFnDsa512 || allowMlDsa44).
+          // though another active scheme can make the precompile available.
           if (scheme == PQScheme.FN_DSA_512 && !VMConfig.allowFnDsa512()) {
             return Pair.of(true, DATA_FALSE);
           }

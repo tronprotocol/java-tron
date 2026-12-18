@@ -38,10 +38,9 @@ import org.tron.protos.contract.SmartContractOuterClass.TriggerSmartContract;
 
 /**
  * Demo client that connects to {@link PQWitnessNode} and continuously broadcasts transfer
- * and TRC20 transactions signed by every registered PQ scheme (FN-DSA-512 and ML-DSA-44)
- * in parallel, plus a parallel ECDSA stream. The witness node activates both PQ schemes
- * and gives the demo user account an owner permission with one signer key per scheme, so
- * either signature satisfies the threshold-1 owner permission.
+ * and TRC20 transactions at the configured rate for each transaction signing scheme.
+ * The witness node gives the demo user one owner key per PQ transaction scheme and a
+ * threshold of one, so any of those keys can sign. ECDSA uses a separate account.
  * <p>
  * PQ keypairs are derived from the same fixed seeds used by PQWitnessNode, so no
  * out-of-band key exchange is needed. ECDSA transactions use -Decdsa.private.key.
@@ -56,6 +55,8 @@ import org.tron.protos.contract.SmartContractOuterClass.TriggerSmartContract;
  *   -Dpqc.fn-dsa-512.trc20.tps=0
  *   -Dpqc.ml-dsa-44.transfer.tps=5
  *   -Dpqc.ml-dsa-44.trc20.tps=0
+ *   -Dpqc.slh-dsa-sha2-128s.transfer.tps=1
+ *   -Dpqc.slh-dsa-sha2-128s.trc20.tps=0
  *   -Decdsa.private.key=1234567890123456789012345678901234567890123456789012345678901234
  *   -Decdsa.transfer.tps=5
  *   -Decdsa.trc20.tps=0
@@ -105,11 +106,13 @@ public class PQTxSender {
     Map<PQScheme, Double> transfer = new EnumMap<>(PQScheme.class);
     transfer.put(PQScheme.FN_DSA_512, 5.0d);
     transfer.put(PQScheme.ML_DSA_44, 5.0d);
+    transfer.put(PQScheme.SLH_DSA_SHA2_128S, 1.0d);
     DEFAULT_PQ_TRANSFER_TPS = transfer;
 
     Map<PQScheme, Double> trc20 = new EnumMap<>(PQScheme.class);
     trc20.put(PQScheme.FN_DSA_512, 0d);
     trc20.put(PQScheme.ML_DSA_44, 0d);
+    trc20.put(PQScheme.SLH_DSA_SHA2_128S, 0d);
     DEFAULT_PQ_TRC20_TPS = trc20;
   }
 
@@ -133,16 +136,16 @@ public class PQTxSender {
     Map<PQScheme, PQSignature> pqKeypairs = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTransferTps = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTrc20Tps = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       byte[] userSeed = new byte[PQSchemeRegistry.getSeedLength(scheme)];
       Arrays.fill(userSeed, (byte) 0x02);
       pqKeypairs.put(scheme, PQSchemeRegistry.fromSeed(scheme, userSeed));
       pqTransferTps.put(scheme,
           readTps("pqc." + tpsKey(scheme) + ".transfer.tps",
-              DEFAULT_PQ_TRANSFER_TPS.get(scheme)));
+              DEFAULT_PQ_TRANSFER_TPS.getOrDefault(scheme, 0d)));
       pqTrc20Tps.put(scheme,
           readTps("pqc." + tpsKey(scheme) + ".trc20.tps",
-              DEFAULT_PQ_TRC20_TPS.get(scheme)));
+              DEFAULT_PQ_TRC20_TPS.getOrDefault(scheme, 0d)));
     }
 
     ECKey ecdsaKey = ECKey.fromPrivate(
