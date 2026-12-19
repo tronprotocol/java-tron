@@ -100,18 +100,21 @@ public class VMConfigIsolationTest {
 
   @Test
   public void testSnapshotGlobalPreservesGovernanceFlags() {
+    VMConfig.initAllowSlhDsa(1);
     VMConfig.initAllowOptimizeTvmStorageKey(1);
     VMConfig.initAllowStrictEcdsaValidation(1);
     VMConfig.initAllowTvmVotePowerOptimization(1);
     VMConfig.initAllowTvmResourceOptimization(1);
     VMConfig.Snapshot snapshot = snapshotGlobal();
 
+    VMConfig.initAllowSlhDsa(0);
     VMConfig.initAllowOptimizeTvmStorageKey(0);
     VMConfig.initAllowStrictEcdsaValidation(0);
     VMConfig.initAllowTvmVotePowerOptimization(0);
     VMConfig.initAllowTvmResourceOptimization(0);
     VMConfig.setGlobalSnapshot(snapshot);
 
+    assertTrue(VMConfig.allowSlhDsa());
     assertTrue(VMConfig.allowOptimizeTvmStorageKey());
     assertTrue(VMConfig.allowStrictEcdsaValidation());
     assertTrue(VMConfig.allowTvmVotePowerOptimization());
@@ -150,6 +153,7 @@ public class VMConfigIsolationTest {
     snapshot.allowHardenResourceCalculation = VMConfig.allowHardenResourceCalculation();
     snapshot.allowFnDsa512 = VMConfig.allowFnDsa512();
     snapshot.allowMlDsa44 = VMConfig.allowMlDsa44();
+    snapshot.allowTvmSlhDsa = VMConfig.allowSlhDsa();
     snapshot.allowStrictEcdsaValidation = VMConfig.allowStrictEcdsaValidation();
     snapshot.allowOptimizeTvmStorageKey = VMConfig.allowOptimizeTvmStorageKey();
     snapshot.allowTvmVotePowerOptimization = VMConfig.allowTvmVotePowerOptimization();
