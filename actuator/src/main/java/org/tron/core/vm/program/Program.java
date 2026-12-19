@@ -454,8 +454,9 @@ public class Program {
     byte[] owner = getContextAddress();
     byte[] obtainer = obtainerAddress.toTronAddress();
 
+    long withdrawnReward = 0;
     if (VMConfig.allowTvmVote()) {
-      withdrawRewardAndCancelVote(owner, getContractState());
+      withdrawnReward = withdrawRewardAndCancelVote(owner, getContractState());
     }
 
     long balance = getContractState().getBalance(owner);
@@ -470,6 +471,7 @@ public class Program {
 
     InternalTransaction internalTx = addInternalTx(null, owner, obtainer, balance, null,
         "suicide", nonce, getContractState().getAccount(owner).getAssetMapV2());
+    setWithdrawRewardExtra(internalTx, withdrawnReward);
 
     int ADDRESS_SIZE = VMUtils.getAddressSize();
     if (FastByteComparisons.compareTo(owner, 0, ADDRESS_SIZE, obtainer, 0, ADDRESS_SIZE) == 0) {
@@ -552,11 +554,12 @@ public class Program {
     }
 
     if (VMConfig.allowTvmVote()) {
-      withdrawRewardAndCancelVote(owner, getContractState());
+      long withdrawnReward = withdrawRewardAndCancelVote(owner, getContractState());
       balance = getContractState().getBalance(owner);
       if (internalTx != null && balance != internalTx.getValue()) {
         internalTx.setValue(balance);
       }
+      setWithdrawRewardExtra(internalTx, withdrawnReward);
     }
 
     // transfer balance and trc10
@@ -753,7 +756,18 @@ public class Program {
         && repo.getDynamicPropertiesStore().supportAllowNewResourceModel();
   }
 
-  private void withdrawRewardAndCancelVote(byte[] owner, Repository repo) {
+  private void setWithdrawRewardExtra(InternalTransaction internalTx, long withdrawnReward) {
+    if (internalTx != null && withdrawnReward > 0) {
+      internalTx.setExtra(String.format("{\"withdrawReward\":%d}", withdrawnReward));
+    }
+  }
+
+  /**
+   * Withdraws the owner's voting reward into its balance and cancels its votes.
+   *
+   * @return the reward allowance credited to the owner's balance
+   */
+  private long withdrawRewardAndCancelVote(byte[] owner, Repository repo) {
     VoteRewardUtil.withdrawReward(owner, repo);
 
     AccountCapsule ownerCapsule = repo.getAccount(owner);
@@ -780,6 +794,7 @@ public class Program {
           .setLatestWithdrawTime(getTimestamp().longValue() * 1000)
           .build());
       repo.updateAccount(ownerCapsule.createDbKey(), ownerCapsule);
+      return allowance;
     } catch (ArithmeticException e) {
       throw new BytecodeExecutionException("Suicide: balance and allowance out of long range.");
     }

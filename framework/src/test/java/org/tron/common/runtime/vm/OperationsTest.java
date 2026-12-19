@@ -1274,6 +1274,82 @@ public class OperationsTest extends BaseTest {
   }
 
   @Test
+  public void testSuicideRecordsWithdrawnRewardInExtra() throws ContractValidateException {
+    byte[] contractAddr = Hex.decode("41471fd3ad3e9eeadeec4608b92d16ce6b500704cc");
+    long reward = 1_470_656L;
+    String expectedExtra = "{\"withdrawReward\":1470656}";
+
+    byte prePrefixByte = DecodeUtil.addressPreFixByte;
+    DecodeUtil.addressPreFixByte = Constant.ADD_PRE_FIX_BYTE_MAINNET;
+    VMConfig.initAllowTvmVote(1);
+    VMConfig.initAllowTvmSelfdestructRestriction(1);
+    try {
+      DataWord obtainer = new DataWord(
+          dbManager.getAccountStore().getBlackhole().getAddress().toByteArray());
+
+      // suicide(): the contract was created in the same transaction
+      Program newContract = newProgramWithAllowance(contractAddr, reward);
+      long balance = newContract.getContractState().getBalance(contractAddr);
+      newContract.suicide(obtainer);
+      assertSuicideInternalTx(newContract, balance + reward, expectedExtra);
+
+      // suicide2(): an existing contract
+      Program existingContract = spyAsExistingContract(
+          newProgramWithAllowance(contractAddr, reward));
+      balance = existingContract.getContractState().getBalance(contractAddr);
+      existingContract.suicide2(obtainer);
+      assertSuicideInternalTx(existingContract, balance + reward, expectedExtra);
+
+      // no reward: extra stays empty
+      Program noReward = newProgramWithAllowance(contractAddr, 0);
+      balance = noReward.getContractState().getBalance(contractAddr);
+      noReward.suicide(obtainer);
+      assertSuicideInternalTx(noReward, balance, "");
+
+      Program noRewardExisting = spyAsExistingContract(newProgramWithAllowance(contractAddr, 0));
+      balance = noRewardExisting.getContractState().getBalance(contractAddr);
+      noRewardExisting.suicide2(obtainer);
+      assertSuicideInternalTx(noRewardExisting, balance, "");
+    } finally {
+      DecodeUtil.addressPreFixByte = prePrefixByte;
+      VMConfig.initAllowTvmVote(0);
+      VMConfig.initAllowTvmSelfdestructRestriction(0);
+    }
+  }
+
+  private Program newProgramWithAllowance(byte[] contractAddr, long allowance)
+      throws ContractValidateException {
+    ProgramInvokeMockImpl programInvoke =
+        new ProgramInvokeMockImpl(StoreFactory.getInstance(), new byte[0], contractAddr);
+    Program newProgram = new Program(null, null, programInvoke,
+        new InternalTransaction(
+            Protocol.Transaction.getDefaultInstance(),
+            InternalTransaction.TrxType.TRX_UNKNOWN_TYPE));
+    AccountCapsule contract = newProgram.getContractState().getAccount(contractAddr);
+    contract.setAllowance(allowance);
+    newProgram.getContractState().updateAccount(contractAddr, contract);
+    return newProgram;
+  }
+
+  private Program spyAsExistingContract(Program realProgram) {
+    Program spyProgram = Mockito.spy(realProgram);
+    Repository spyContractState = Mockito.spy(realProgram.getContractState());
+    Mockito.when(spyContractState.isNewContract(any(byte[].class))).thenReturn(false);
+    Mockito.when(spyProgram.getContractState()).thenReturn(spyContractState);
+    return spyProgram;
+  }
+
+  private void assertSuicideInternalTx(Program suicided, long expectedValue,
+                                       String expectedExtra) {
+    List<InternalTransaction> internalTxs = suicided.getResult().getInternalTransactions();
+    Assert.assertEquals(1, internalTxs.size());
+    InternalTransaction suicideTx = internalTxs.get(0);
+    Assert.assertEquals("suicide", suicideTx.getNote());
+    Assert.assertEquals(expectedValue, suicideTx.getValue());
+    Assert.assertEquals(expectedExtra, suicideTx.getExtra());
+  }
+
+  @Test
   public void testSuicide2RejectsSelfDestructedBeneficiaryAfterFork()
       throws ContractValidateException {
     byte[] contractAddr = Hex.decode("41471fd3ad3e9eeadeec4608b92d16ce6b500704cc");
