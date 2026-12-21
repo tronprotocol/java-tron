@@ -240,14 +240,15 @@ Thank you for considering to help out with the source code! If you'd like to con
 
 # Integrity Check
 
-Release files are signed with a GPG key pair. Verify the signature with the public key for the release:
+Release files are signed with a GPG key pair. Verify the signature with the public key for the release. In each key below, the `sub` key signs the release files and the `pub` key is the primary key that certifies it:
 
 - After January 3, 2023, up to and including GreatVoyage-v4.8.3:
   ```
-  pub: 1254 F859 D2B1 BD9F 66E7 107D F859 BCB4 4A28 290B
+  pub: 07B2 3298 AEA4 E006 BD9A 42DE 785F B96D 2C7C 3CA5
+  sub: 1254 F859 D2B1 BD9F 66E7 107D F859 BCB4 4A28 290B
   uid: build@tron.network
   ```
-- After GreatVoyage-v4.8.3 (the subkey signs the release files, the primary key certifies the subkey):
+- After GreatVoyage-v4.8.3:
   ```
   pub: EF0D EC5E 3371 0887 3D7F 6CD8 F250 6255 6682 1CF5
   sub: A00C 68FF 75A2 E766 F17F 4E89 5537 B049 7A79 1BAA
@@ -261,7 +262,13 @@ gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 1254F859D2B1BD9F66E7107D
 gpg --verify gpg-transition.asc
 ```
 
-The output should contain `Good signature` and the fingerprint of the old key, and the new keys named in the statement should match the fingerprints above.
+The output should contain `Good signature` and `using RSA key 1254F859D2B1BD9F66E7107DF859BCB44A28290B`, the old signing subkey, and the new keys named in the statement should match the fingerprints above. From January 3, 2027, gpg also prints `Note: This key has expired!`. This is expected, as the statement was signed before the old signing subkey expired.
+
+To verify release files signed with the new key, fetch it with:
+
+```
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys EF0DEC5E337108873D7F6CD8F250625566821CF5
+```
 
 # License
 
