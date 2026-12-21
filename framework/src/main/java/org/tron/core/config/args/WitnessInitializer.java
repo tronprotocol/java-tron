@@ -237,9 +237,9 @@ public class WitnessInitializer {
     } catch (IllegalArgumentException e) {
       throw witnessError("invalid %s[%d].scheme: %s", PQ_KEYS_PATH, index, schemeName);
     }
-    if (!PQSchemeRegistry.contains(scheme)) {
-      throw witnessError("unsupported %s[%d].scheme: %s; registered schemes: %s",
-          PQ_KEYS_PATH, index, schemeName, PQSchemeRegistry.registeredSchemes());
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)) {
+      throw witnessError("unsupported %s[%d].scheme: %s; block signing schemes: %s",
+          PQ_KEYS_PATH, index, schemeName, PQSchemeRegistry.BLOCK_SCHEMES);
     }
     return scheme;
   }

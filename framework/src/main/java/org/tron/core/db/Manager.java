@@ -1714,7 +1714,8 @@ public class Manager {
     logger.info("Generate block {} begin.", chainBaseManager.getHeadBlockNum() + 1);
     if (miner.isPq()) {
       Param.Miner.PQMiner pq = miner.getPq();
-      if (!getDynamicPropertiesStore().isPqSchemeAllowed(pq.getScheme())) {
+      if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(pq.getScheme())
+          || !getDynamicPropertiesStore().isPqSchemeAllowed(pq.getScheme())) {
         logger.warn("PQ miner {} has scheme {} configured but that scheme is not currently "
                 + "allowed by dynamic properties, skipping block generation.",
             Hex.toHexString(pq.getWitnessAddress().toByteArray()), pq.getScheme());

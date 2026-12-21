@@ -13,6 +13,16 @@ public final class PQAuthSigValidator {
   private PQAuthSigValidator() {
   }
 
+  public static boolean isValidForTransaction(PQAuthSig signature) {
+    return PQSchemeRegistry.TRANSACTION_SCHEMES.contains(signature.getScheme())
+        && isLengthWithinBounds(signature);
+  }
+
+  public static boolean isValidForRelay(PQAuthSig signature) {
+    return PQSchemeRegistry.BLOCK_SCHEMES.contains(signature.getScheme())
+        && isLengthWithinBounds(signature);
+  }
+
   /** Returns {@code true} when nested unknown fields are present. */
   public static boolean hasUnknownFields(PQAuthSig pqAuthSig) {
     return pqAuthSig.getUnknownFields().getSerializedSize() != 0;

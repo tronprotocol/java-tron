@@ -197,7 +197,7 @@ public class TransactionUtil {
     long addSize = max(builderSize - builder2Size, 0L, dps.disableJavaLangMath());
 
     long pqOverhead = 0L;
-    if (PQSchemeRegistry.contains(pqScheme)) {
+    if (PQSchemeRegistry.TRANSACTION_SCHEMES.contains(pqScheme)) {
       pqOverhead = PQSchemeRegistry.computePQAuthSigWireSize(pqScheme);
     }
 

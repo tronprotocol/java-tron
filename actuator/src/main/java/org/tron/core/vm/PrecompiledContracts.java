@@ -130,6 +130,10 @@ public class PrecompiledContracts {
       new PQPrecompiledContracts.VerifyMlDsa44();
   private static final PQPrecompiledContracts.BatchValidateMlDsa44 batchValidateMlDsa44 =
       new PQPrecompiledContracts.BatchValidateMlDsa44();
+  private static final PQPrecompiledContracts.VerifySlhDsaSha2128s verifySlhDsa =
+      new PQPrecompiledContracts.VerifySlhDsaSha2128s();
+  private static final PQPrecompiledContracts.BatchValidateSlhDsaSha2128s batchValidateSlhDsa =
+      new PQPrecompiledContracts.BatchValidateSlhDsaSha2128s();
   private static final PQPrecompiledContracts.ValidateMultiPQSig validateMultiPqSig =
       new PQPrecompiledContracts.ValidateMultiPQSig();
 
@@ -263,6 +267,9 @@ public class PrecompiledContracts {
   private static final DataWord validateMultiPqSigAddr = new DataWord(
       "000000000000000000000000000000000000000000000000000000000200001a");
 
+  private static final DataWord verifySlhDsaAddr = new DataWord(0x0200001b);
+  private static final DataWord batchValidateSlhDsaAddr = new DataWord(0x0200001c);
+
   public static PrecompiledContract getContractForAddress(DataWord address) {
 
     if (address == null) {
@@ -272,7 +279,7 @@ public class PrecompiledContracts {
     // so it is available whenever ANY registered PQ scheme is active. Per-entry
     // runtime checks inside the precompile still reject scheme tags whose
     // proposal hasn't passed.
-    if (VMConfig.allowFnDsa512() || VMConfig.allowMlDsa44()) {
+    if (VMConfig.allowFnDsa512() || VMConfig.allowMlDsa44() || VMConfig.allowSlhDsa()) {
       if (address.equals(validateMultiPqSigAddr)) {
         return validateMultiPqSig;
       }
@@ -286,6 +293,15 @@ public class PrecompiledContracts {
       }
       if (address.equals(batchValidateFnDsa512Addr)) {
         return batchValidateFnDsa512;
+      }
+    }
+
+    if (VMConfig.allowSlhDsa()) {
+      if (address.equals(verifySlhDsaAddr)) {
+        return verifySlhDsa;
+      }
+      if (address.equals(batchValidateSlhDsaAddr)) {
+        return batchValidateSlhDsa;
       }
     }
 

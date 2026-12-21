@@ -2,6 +2,7 @@ package org.tron.common.crypto.pqc;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import lombok.AllArgsConstructor;
@@ -18,7 +19,7 @@ import org.tron.protos.Protocol.PQScheme;
  * <p><b>Address binding (V2).</b> A PQ-derived TRON address is {@code 0x41 ‖ deriveHash(scheme,
  * public_key)[12..32]}, matching the ECDSA flow's {@code 0x41 ‖ Keccak-256(public_key)[12..32]} so
  * PQ and ECDSA addresses share the same derivation shape. The hash function is scheme-specific
- * (see {@link #deriveHash}); {@code FN_DSA_512} and {@code ML_DSA_44} both use Keccak-256.
+ * (see {@link #deriveHash}); all currently registered schemes use Keccak-256.
  *
  * <p><b>Wire format.</b> The proto3 default {@code UNKNOWN_PQ_SCHEME = 0} is reserved for the
  * {@code UNKNOWN_} API-evolution slot and is NOT interpreted as any registered scheme — producers
@@ -98,6 +99,11 @@ public final class PQSchemeRegistry {
     final SignatureOps ops;
   }
 
+  public static final Set<PQScheme> TRANSACTION_SCHEMES = Collections.unmodifiableSet(
+      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128S));
+  public static final Set<PQScheme> BLOCK_SCHEMES = Collections.unmodifiableSet(
+      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128F));
+
   private static final Map<PQScheme, SchemeInfo> SCHEMES;
 
   static {
@@ -169,6 +175,11 @@ public final class PQSchemeRegistry {
           }
         }));
 
+    for (SLHDSA.Variant variant : SLHDSA.Variant.values()) {
+      m.put(variant.scheme, new SchemeInfo(
+          SLHDSA.PRIVATE_KEY_LENGTH, SLHDSA.PUBLIC_KEY_LENGTH, variant.signatureLength,
+          variant.signatureLength, SLHDSA.SEED_LENGTH, true, true, KECCAK_256, variant));
+    }
     SCHEMES = Collections.unmodifiableMap(m);
   }
 
@@ -194,7 +205,7 @@ public final class PQSchemeRegistry {
   }
 
   /**
-   * Returns the number of bytes that one {@code pq_auth_sig} entry (field 6 of
+   * Returns the number of bytes that one {@code pq_auth_sig} entry (field 3 of
    * {@code BlockHeader}) will add to the block's wire size for the given scheme.
    * Used by {@code generateBlock} to pre-reserve space before the transaction
    * packing loop, so the produced block never exceeds the receiver-side
@@ -202,7 +213,7 @@ public final class PQSchemeRegistry {
    *
    * <p>Wire layout (proto3 length-delimited encoding):
    * <pre>
-   *   BlockHeader field 6 (message):  tag(1B) + varint(bodyLen) + body
+   *   BlockHeader field 3 (message):  tag(1B) + varint(bodyLen) + body
    *   PQAuthSig body:
    *     field 1 (scheme, enum/varint): tag(1B) + value(1B)
    *     field 2 (public_key, bytes):   tag(1B) + varint(pubKeyLen) + pubKeyLen

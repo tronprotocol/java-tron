@@ -557,8 +557,8 @@ public class Wallet {
         }
 
         for (PQAuthSig pqAuthSig : signedTransaction.getPqAuthSigList()) {
-          if (!PQAuthSigValidator.isLengthWithinBounds(pqAuthSig)) {
-            String info = "pq_auth_sig size is out of bounds";
+          if (!PQAuthSigValidator.isValidForTransaction(pqAuthSig)) {
+            String info = "invalid pq_auth_sig for transaction";
             logger.warn(BROADCAST_TRANS_FAILED, txID, info);
             return builder.setResult(false).setCode(response_code.SIGERROR)
                 .setMessage(ByteString.copyFromUtf8("Validate signature error: " + info))
@@ -1757,6 +1757,11 @@ public class Wallet {
     builder.addChainParameter(Protocol.ChainParameters.ChainParameter.newBuilder()
         .setKey("getAllowMlDsa44")
         .setValue(dbManager.getDynamicPropertiesStore().getAllowMlDsa44())
+        .build());
+
+    builder.addChainParameter(Protocol.ChainParameters.ChainParameter.newBuilder()
+        .setKey("getAllowSlhDsa")
+        .setValue(dbManager.getDynamicPropertiesStore().getAllowSlhDsa())
         .build());
 
     builder.addChainParameter(Protocol.ChainParameters.ChainParameter.newBuilder()
