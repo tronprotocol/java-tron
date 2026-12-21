@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -607,12 +608,8 @@ public class Util {
 
   public static String getRequestValue(HttpServletRequest request) throws IOException {
     BufferedReader reader = new BufferedReader(new InputStreamReader(request.getInputStream()));
-    String line;
-    StringBuilder sb = new StringBuilder();
-    while ((line = reader.readLine()) != null) {
-      sb.append(line);
-    }
-    return sb.toString();
+    // Keep the line breaks: dropping them lets a "//" comment swallow the rest of the body.
+    return reader.lines().collect(Collectors.joining(System.lineSeparator()));
   }
 
   public static List<Log> convertLogAddressToTronAddress(TransactionInfo transactionInfo) {
