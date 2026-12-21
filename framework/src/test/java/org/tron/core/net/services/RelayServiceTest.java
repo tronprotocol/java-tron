@@ -605,6 +605,10 @@ public class RelayServiceTest extends BaseTest {
       // Scheme not activated on chain → reject.
       setAllow.accept(0L);
       Assert.assertFalse(service.checkHelloMessage(received, channel));
+      if (pqKeypair.getScheme() == Protocol.PQScheme.SLH_DSA_SHA2_128F) {
+        setAllow.accept(2L);
+        Assert.assertFalse(service.checkHelloMessage(received, channel));
+      }
       setAllow.accept(1L);
       Assert.assertTrue(service.checkHelloMessage(received, channel));
     } finally {

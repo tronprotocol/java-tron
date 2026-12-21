@@ -428,10 +428,6 @@ public class ProposalService extends ProposalUtil {
           manager.getDynamicPropertiesStore().saveAllowSlhDsa(entry.getValue());
           break;
         }
-        case ALLOW_TVM_SLH_DSA: {
-          manager.getDynamicPropertiesStore().saveAllowTvmSlhDsa(entry.getValue());
-          break;
-        }
         case ALLOW_OPTIMIZE_TVM_STORAGE: {
           manager.getDynamicPropertiesStore().saveAllowOptimizeTvmStorage(entry.getValue());
           break;

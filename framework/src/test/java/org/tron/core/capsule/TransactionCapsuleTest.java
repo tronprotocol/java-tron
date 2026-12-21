@@ -617,11 +617,16 @@ public class TransactionCapsuleTest extends BaseTest {
     DynamicPropertiesStore store = dbManager.getDynamicPropertiesStore();
     long previous = store.getAllowSlhDsa();
     try {
-      store.saveAllowSlhDsa(0);
-      Assert.assertThrows(ValidateSignatureException.class,
-          () -> signed.validateSignature(dbManager.getAccountStore(), store));
-      store.saveAllowSlhDsa(1);
-      Assert.assertTrue(signed.validateSignature(dbManager.getAccountStore(), store));
+      for (long mode : new long[]{0, 2}) {
+        store.saveAllowSlhDsa(mode);
+        Assert.assertThrows(ValidateSignatureException.class,
+            () -> signed.validateSignature(dbManager.getAccountStore(), store));
+      }
+      for (long mode : new long[]{1, 3}) {
+        store.saveAllowSlhDsa(mode);
+        TransactionCapsule fresh = new TransactionCapsule(signed.getInstance());
+        Assert.assertTrue(fresh.validateSignature(dbManager.getAccountStore(), store));
+      }
     } finally {
       store.saveAllowSlhDsa(previous);
     }

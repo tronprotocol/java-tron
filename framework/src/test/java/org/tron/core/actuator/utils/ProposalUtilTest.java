@@ -1124,44 +1124,38 @@ public class ProposalUtilTest extends BaseTest {
   }
 
   @Test
-  public void slhProposalsRequirePq2AndChangeStateIndependently() throws Exception {
+  public void slhProposalRequiresPq2AndControlsBothModes() throws Exception {
     ForkController fork = Mockito.mock(ForkController.class);
-    long nativeCode = ProposalType.ALLOW_SLH_DSA.getCode();
-    long tvmCode = ProposalType.ALLOW_TVM_SLH_DSA.getCode();
-    assertEquals(1002L, nativeCode);
-    assertEquals(1003L, tvmCode);
-    for (long code : new long[]{nativeCode, tvmCode}) {
+    long code = ProposalType.ALLOW_SLH_DSA.getCode();
+    assertEquals(1002L, code);
+    Assert.assertFalse(ProposalType.contain(1003));
+    for (long value : new long[]{1, 2, 3}) {
       assertThrows(ContractValidateException.class,
-          () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1));
+          () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, value));
     }
     Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    for (long invalid : new long[]{-1, 4, Long.MAX_VALUE}) {
+      assertThrows(ContractValidateException.class,
+          () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, invalid));
+    }
+    boolean disabled = ConfigLoader.disable;
     ConfigLoader.disable = false;
     try {
       assertSlhState(false, false);
-      applySlhProposal(fork, nativeCode, 1);
-      assertSlhState(true, false);
-      applySlhProposal(fork, tvmCode, 1);
-      assertSlhState(true, true);
-      applySlhProposal(fork, nativeCode, 0);
-      assertSlhState(false, true);
-      applySlhProposal(fork, tvmCode, 0);
-      assertSlhState(false, false);
+      for (long value : new long[]{1, 3, 2, 0}) {
+        ProposalUtil.validator(dynamicPropertiesStore, fork, code, value);
+        ProposalCapsule proposal = new ProposalCapsule(Protocol.Proposal.newBuilder()
+            .putParameters(code, value).build());
+        Assert.assertTrue(ProposalService.process(dbManager, proposal));
+        assertEquals(value, dynamicPropertiesStore.getAllowSlhDsa());
+        assertSlhState(value == 1 || value == 3, value == 2 || value == 3);
+        assertThrows(ContractValidateException.class,
+            () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, value));
+      }
     } finally {
       dynamicPropertiesStore.saveAllowSlhDsa(0);
-      dynamicPropertiesStore.saveAllowTvmSlhDsa(0);
+      ConfigLoader.disable = disabled;
     }
-  }
-
-  private void applySlhProposal(ForkController fork, long code, long value)
-      throws ContractValidateException {
-    assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
-    ProposalUtil.validator(dynamicPropertiesStore, fork, code, value);
-    ProposalCapsule proposal = new ProposalCapsule(Protocol.Proposal.newBuilder()
-        .putParameters(code, value).build());
-    Assert.assertTrue(ProposalService.process(dbManager, proposal));
-    assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, value));
   }
 
   private void assertSlhState(boolean nativeEnabled, boolean tvmEnabled) {

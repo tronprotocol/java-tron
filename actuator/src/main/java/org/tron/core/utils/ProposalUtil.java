@@ -981,20 +981,17 @@ public class ProposalUtil {
         }
         break;
       }
-      case ALLOW_SLH_DSA:
-      case ALLOW_TVM_SLH_DSA: {
+      case ALLOW_SLH_DSA: {
         if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)) {
-          throw new ContractValidateException("Bad chain parameter id [" + proposalType + "]");
+          throw new ContractValidateException("Bad chain parameter id [ALLOW_SLH_DSA]");
         }
-        if (value != 0 && value != 1) {
+        if (value < 0 || value > DynamicPropertiesStore.PQ_BOTH) {
           throw new ContractValidateException(
-              "This value[" + proposalType + "] is only allowed to be 0 or 1");
+              "This value[ALLOW_SLH_DSA] is only allowed to be 0, 1, 2 or 3");
         }
-        long current = proposalType == ProposalType.ALLOW_TVM_SLH_DSA
-            ? dynamicPropertiesStore.getAllowTvmSlhDsa() : dynamicPropertiesStore.getAllowSlhDsa();
-        if (current == value) {
+        if (dynamicPropertiesStore.getAllowSlhDsa() == value) {
           throw new ContractValidateException(
-              "[" + proposalType + "] has been set to " + value + ", no need to propose again");
+              "[ALLOW_SLH_DSA] has been set to " + value + ", no need to propose again");
         }
         break;
       }
@@ -1186,8 +1183,7 @@ public class ProposalUtil {
     ALLOW_TVM_RESOURCE_OPTIMIZATION(104), // 0, 1
     ALLOW_FN_DSA_512(1000), // 0, 1
     ALLOW_ML_DSA_44(1001), // 0, 1
-    ALLOW_SLH_DSA(1002), // 0, 1 - native transaction, block and relay signatures
-    ALLOW_TVM_SLH_DSA(1003); // 0, 1 - TVM signature verification
+    ALLOW_SLH_DSA(1002); // 0 = off, 1 = native only, 2 = TVM only, 3 = both (PQ2)
     private long code;
 
     ProposalType(long code) {
