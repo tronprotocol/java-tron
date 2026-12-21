@@ -75,14 +75,17 @@ public class VMConfigIsolationTest {
 
   @Test
   public void testSnapshotGlobalPreservesGovernanceFlags() {
+    VMConfig.initAllowSlhDsa(1);
     VMConfig.initAllowOptimizeTvmStorageKey(1);
     VMConfig.initAllowStrictEcdsaValidation(1);
     VMConfig.Snapshot snapshot = snapshotGlobal();
 
+    VMConfig.initAllowSlhDsa(0);
     VMConfig.initAllowOptimizeTvmStorageKey(0);
     VMConfig.initAllowStrictEcdsaValidation(0);
     VMConfig.setGlobalSnapshot(snapshot);
 
+    assertTrue(VMConfig.allowSlhDsa());
     assertTrue(VMConfig.allowOptimizeTvmStorageKey());
     assertTrue(VMConfig.allowStrictEcdsaValidation());
   }
@@ -117,6 +120,7 @@ public class VMConfigIsolationTest {
     snapshot.allowTvmSelfdestructRestriction = VMConfig.allowTvmSelfdestructRestriction();
     snapshot.allowTvmOsaka = VMConfig.allowTvmOsaka();
     snapshot.allowHardenResourceCalculation = VMConfig.allowHardenResourceCalculation();
+    snapshot.allowTvmSlhDsa = VMConfig.allowSlhDsa();
     snapshot.allowStrictEcdsaValidation = VMConfig.allowStrictEcdsaValidation();
     snapshot.allowOptimizeTvmStorageKey = VMConfig.allowOptimizeTvmStorageKey();
     return snapshot;

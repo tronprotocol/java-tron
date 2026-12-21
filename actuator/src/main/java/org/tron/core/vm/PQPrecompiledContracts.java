@@ -680,7 +680,7 @@ public class PQPrecompiledContracts {
    *       uint256 permissionId,   // word[1]
    *       bytes32 data,           // word[2]
    *       bytes[] ecdsaSigs,      // word[3] = offset; 65 B each
-   *       uint8[] pqSchemes,      // word[4] = offset; FN_DSA_512=1, ML_DSA_44=2
+   *       uint8[] pqSchemes,      // word[4] = offset; FN=1, ML=2, SLH-SHA2-128s=3
    *       bytes[] pqSigs,         // word[5] = offset; per-scheme fixed slot
    *       bytes[] pqPks           // word[6] = offset; per-scheme exact length
    *   ) returns (bytes32)         // 1 on (totalWeight >= threshold), 0 otherwise
@@ -694,13 +694,12 @@ public class PQPrecompiledContracts {
    * Dilithium sigs are exactly 2420 B and Dilithium pks 1312 B.
    *
    * <p>{@code MAX_SIZE = 5} across ECDSA + PQ entries combined. Energy is
-   * {@code ecdsaCnt × 1500 + sum_i pqEnergy(scheme_i)} with FN-DSA-512 = 2400
-   * and ML-DSA-44 = 2400. Unknown tags are charged at worst case so an attacker
-   * cannot underpay by encoding a tag the dispatcher will then reject.
+   * {@code ecdsaCnt × 1500 + sum_i pqEnergy(scheme_i)} with 2400 per FN-DSA-512
+   * or ML-DSA-44 entry and 24000 per enabled SLH-DSA-SHA2-128s entry.
    *
-   * <p>Per-entry runtime gate: a Falcon entry returns {@code DATA_FALSE} when
-   * {@code allowFnDsa512()} is false even though 0x0200001a itself is registered as
-   * long as one PQ proposal is active. Same for ML-DSA-44.
+   * <p>Disabled transaction schemes return {@code DATA_FALSE} and refund unused
+   * Energy. A disabled SLH-DSA-SHA2-128s entry costs 2400. Unknown and
+   * non-transaction tags fail the call and consume all forwarded Energy.
    */
   public static class ValidateMultiPQSig extends PrecompiledContracts.PrecompiledContract {
 
@@ -723,7 +722,8 @@ public class PQPrecompiledContracts {
 
     @Override
     public long getEnergyForData(byte[] data) {
-      // Preserve historical prices for malformed calldata and tag 3 before activation.
+      // When SLH-DSA is disabled, keep the legacy fallback rate for malformed calldata
+      // and price SLH-DSA entries at the same rate as unknown schemes.
       boolean allowSlhDsa = VMConfig.allowSlhDsa();
       int worstPqEnergy = allowSlhDsa ? SLHDSA_ENERGY_PER_SIGN : WORST_PQ_ENERGY;
       int worstEnergy = StrictMathWrapper.max(ECDSA_ENERGY_PER_SIGN, worstPqEnergy);
@@ -840,8 +840,7 @@ public class PQPrecompiledContracts {
         for (int i = 0; i < schemes.length; i++) {
           PQScheme scheme = PQScheme.forNumber(schemes[i]);
           if (scheme == null || scheme == PQScheme.UNKNOWN_PQ_SCHEME
-              || !PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
-              || (scheme == PQScheme.SLH_DSA_SHA2_128S && !VMConfig.allowSlhDsa())) {
+              || !PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)) {
             return Pair.of(false, EMPTY_BYTE_ARRAY);
           }
           // Per-entry runtime gate: the scheme's proposal must be active even
@@ -850,6 +849,9 @@ public class PQPrecompiledContracts {
             return Pair.of(true, DATA_FALSE);
           }
           if (scheme == PQScheme.ML_DSA_44 && !VMConfig.allowMlDsa44()) {
+            return Pair.of(true, DATA_FALSE);
+          }
+          if (scheme == PQScheme.SLH_DSA_SHA2_128S && !VMConfig.allowSlhDsa()) {
             return Pair.of(true, DATA_FALSE);
           }
           byte[] sig = pqSigs[i];

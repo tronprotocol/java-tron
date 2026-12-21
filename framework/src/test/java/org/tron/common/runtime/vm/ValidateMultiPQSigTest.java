@@ -20,6 +20,7 @@ import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.crypto.pqc.PQSignature;
 import org.tron.common.crypto.pqc.SLHDSA;
+import org.tron.common.runtime.InternalTransaction;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
 import org.tron.common.utils.Sha256Hash;
@@ -27,11 +28,16 @@ import org.tron.common.utils.StringUtil;
 import org.tron.common.utils.client.utils.AbiUtil;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.config.args.Args;
+import org.tron.core.exception.ContractValidateException;
 import org.tron.core.store.StoreFactory;
+import org.tron.core.vm.MessageCall;
+import org.tron.core.vm.Op;
 import org.tron.core.vm.PQPrecompiledContracts.ValidateMultiPQSig;
 import org.tron.core.vm.PrecompiledContracts;
 import org.tron.core.vm.PrecompiledContracts.PrecompiledContract;
 import org.tron.core.vm.config.VMConfig;
+import org.tron.core.vm.program.Program;
+import org.tron.core.vm.program.invoke.ProgramInvokeMockImpl;
 import org.tron.core.vm.repository.Repository;
 import org.tron.core.vm.repository.RepositoryImpl;
 import org.tron.protos.Protocol;
@@ -175,7 +181,7 @@ public class ValidateMultiPQSigTest extends BaseTest {
   }
 
   @Test
-  public void slhPermissionAndPricingFollowActivation() {
+  public void slhPermissionAndPricingFollowActivation() throws ContractValidateException {
     SLHDSA key = new SLHDSA();
     ECKey owner = new ECKey();
     setupPermission(owner, Collections.emptyList(), Collections.emptyList(),
@@ -186,24 +192,51 @@ public class ValidateMultiPQSigTest extends BaseTest {
         Collections.singletonList(key.getScheme().getNumber()),
         Collections.singletonList(Hex.toHexString(signature)),
         Collections.singletonList(Hex.toHexString(key.getPublicKey())));
-    contract.setRepository(RepositoryImpl.createRoot(StoreFactory.getInstance()));
-    VMConfig.initAllowSlhDsa(0);
-    Assert.assertEquals(2400, contract.getEnergyForData(input));
-    Assert.assertFalse(contract.execute(input).getLeft());
-    VMConfig.initAllowFnDsa512(0);
     VMConfig.initAllowMlDsa44(0);
-    VMConfig.initAllowSlhDsa(1);
+    VMConfig.initAllowSlhDsa(0);
     try {
-      Assert.assertNotNull(PrecompiledContracts.getContractForAddress(ADDR_0X0200001A));
+      Assert.assertEquals(2400, contract.getEnergyForData(input));
+      assertSubcall(input, DataWord.ONE(), DataWord.ZERO().getData(), 2400);
+
+      VMConfig.initAllowFnDsa512(0);
+      VMConfig.initAllowSlhDsa(1);
       Assert.assertEquals(24_000, contract.getEnergyForData(input));
-      Assert.assertArrayEquals(DataWord.ONE().getData(), contract.execute(input).getRight());
+      assertSubcall(input, DataWord.ONE(), DataWord.ONE().getData(), 24_000);
+
+      VMConfig.initAllowFnDsa512(1);
+      VMConfig.initAllowSlhDsa(0);
+      assertSubcall(input, DataWord.ONE(), DataWord.ZERO().getData(), 2400);
     } finally {
       VMConfig.initAllowSlhDsa(0);
     }
   }
 
+  private void assertSubcall(byte[] input, DataWord success, byte[] output, long energyUsed)
+      throws ContractValidateException {
+    int forwarded = 50_000;
+    PrecompiledContract pc = PrecompiledContracts.getContractForAddress(ADDR_0X0200001A);
+    Assert.assertNotNull(pc);
+    ProgramInvokeMockImpl invoke = new ProgramInvokeMockImpl(StoreFactory.getInstance(),
+        new byte[0], new ECKey().getAddress());
+    invoke.setEnergyLimit(forwarded);
+    InternalTransaction tx = new InternalTransaction(Protocol.Transaction.getDefaultInstance(),
+        InternalTransaction.TrxType.TRX_UNKNOWN_TYPE);
+    Program program = new Program(new byte[0], new byte[0], invoke, tx);
+    program.memorySave(0, input);
+    MessageCall call = new MessageCall(Op.CALL, new DataWord(forwarded), ADDR_0X0200001A,
+        DataWord.ZERO(), DataWord.ZERO(), new DataWord(input.length), DataWord.ZERO(),
+        new DataWord(32), DataWord.ZERO(), false);
+    // CALL charges the forwarded budget before the precompile refunds unused Energy.
+    program.spendEnergy(forwarded, "CALL");
+    program.callToPrecompiledAddress(call, pc);
+    Assert.assertEquals(success, program.getStack().pop());
+    Assert.assertArrayEquals(output,
+        program.getReturnDataBufferData(DataWord.ZERO(), program.getReturnDataBufferSize()));
+    Assert.assertEquals(energyUsed, program.getResult().getEnergyUsed());
+  }
+
   @Test
-  public void fastSlhIsRejectedWithMatchingPermission() {
+  public void fastSlhIsRejectedWithMatchingPermission() throws ContractValidateException {
     PQSignature key = PQSchemeRegistry.fromSeed(PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
     ECKey owner = new ECKey();
     setupPermission(owner, Collections.emptyList(), Collections.emptyList(),
@@ -212,10 +245,11 @@ public class ValidateMultiPQSigTest extends BaseTest {
     byte[] signature = key.sign(computeHash(owner.getAddress(), 2, data));
     VMConfig.initAllowSlhDsa(1);
     try {
-      Assert.assertFalse(runContract(owner.getAddress(), 2, data, Collections.emptyList(),
+      byte[] input = encodeInput(owner.getAddress(), 2, data, Collections.emptyList(),
           Collections.singletonList(key.getScheme().getNumber()),
           Collections.singletonList(Hex.toHexString(signature)),
-          Collections.singletonList(Hex.toHexString(key.getPublicKey()))).getLeft());
+          Collections.singletonList(Hex.toHexString(key.getPublicKey())));
+      assertSubcall(input, DataWord.ZERO(), ByteUtil.EMPTY_BYTE_ARRAY, 50_000);
     } finally {
       VMConfig.initAllowSlhDsa(0);
     }
