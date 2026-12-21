@@ -1,11 +1,12 @@
 package org.tron.core.net.services;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.spy;
 
 import io.netty.channel.ChannelHandlerContext;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -16,15 +17,20 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationContext;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
+import org.tron.common.utils.PeerManagerStateResetter;
 import org.tron.common.utils.ReflectUtils;
+import org.tron.core.ChainBaseManager;
 import org.tron.core.config.args.Args;
 import org.tron.core.net.P2pEventHandlerImpl;
+import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.peer.PeerManager;
 import org.tron.core.net.service.effective.ResilienceService;
 import org.tron.p2p.connection.Channel;
+import org.tron.protos.Protocol.ReasonCode;
 
 public class ResilienceServiceTest extends BaseTest {
 
@@ -43,7 +49,7 @@ public class ResilienceServiceTest extends BaseTest {
 
   @After
   public void clearPeers() {
-    closePeer();
+    PeerManagerStateResetter.reset();
   }
 
   @Test
@@ -56,12 +62,7 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < maxConnection + 1; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, false);
       PeerManager.add(ctx, c1);
     }
     for (PeerConnection peer : PeerManager.getPeers()
@@ -109,11 +110,7 @@ public class ResilienceServiceTest extends BaseTest {
     // Create maxConnection + 1 peers (triggers disconnectRandom)
     for (int i = 0; i < maxConnection + 1; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("202.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
+      Channel c1 = createChannel(inetSocketAddress, false);
       PeerManager.add(ctx, c1);
     }
 
@@ -159,13 +156,7 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < 9; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
-      ReflectUtils.setFieldValue(c1, "isActive", true);
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, true);
       PeerManager.add(ctx, c1);
     }
     for (PeerConnection peer : PeerManager.getPeers()) {
@@ -216,14 +207,8 @@ public class ResilienceServiceTest extends BaseTest {
         "ctx");
     for (int i = 0; i < addSize; i++) {
       InetSocketAddress inetSocketAddress = new InetSocketAddress("201.0.0." + i, 10001);
-      Channel c1 = spy(Channel.class);
-      ReflectUtils.setFieldValue(c1, "inetSocketAddress", inetSocketAddress);
-      ReflectUtils.setFieldValue(c1, "inetAddress", inetSocketAddress.getAddress());
       // 1 ~ 3 is active, 4 ~ 26 is not active
-      ReflectUtils.setFieldValue(c1, "isActive", i <= 2);
-      ReflectUtils.setFieldValue(c1, "ctx", spy(ChannelHandlerContext.class));
-      Mockito.doNothing().when(c1).send((byte[]) any());
-
+      Channel c1 = createChannel(inetSocketAddress, i <= 2);
       PeerManager.add(ctx, c1);
     }
     PeerManager.getPeers().get(10).setNeedSyncFromUs(false);
@@ -235,15 +220,221 @@ public class ResilienceServiceTest extends BaseTest {
 
     ReflectUtils.invokeMethod(service, "disconnectIsolated2");
     int activeNodeSize = (int) PeerManager.getPeers().stream()
-        .filter(p -> p.getChannel().isActive())
+        .filter(p -> p.getChannel().isOutbound())
         .count();
     int passiveSize = (int) PeerManager.getPeers().stream()
-        .filter(p -> !p.getChannel().isActive())
+        .filter(p -> !p.getChannel().isOutbound())
         .count();
     Assert.assertEquals(2, activeNodeSize);
     Assert.assertEquals((int) (maxConnection * ResilienceService.retentionPercent),
         activeNodeSize + passiveSize);
     Assert.assertEquals((int) (maxConnection * ResilienceService.retentionPercent),
         PeerManager.getPeers().size());
+  }
+
+  @Test
+  public void testDisconnectIsolated2UsesCooldownBeforeBanThreshold() {
+    List<PeerConnection> peers = isolatedPeers(3, 23);
+    PeerConnection outbound = peers.get(0);
+    PeerConnection passive = peers.get(3);
+    ResilienceService isolatedService = isolatedService(peers, 35_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(outbound).disconnect(ReasonCode.SYNC_FAIL);
+      Mockito.verify(passive).disconnect(ReasonCode.SYNC_FAIL);
+      Assert.assertEquals(24, peers.size());
+      Assert.assertEquals(0L,
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime"));
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testDisconnectIsolated2LimitsBanRounds() {
+    List<PeerConnection> peers = isolatedPeers(3, 23);
+    List<PeerConnection> original = new ArrayList<>(peers);
+    ResilienceService isolatedService = isolatedService(peers, 65_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(original.get(0)).disconnect(ReasonCode.BAD_PROTOCOL);
+      Mockito.verify(original.get(3)).disconnect(ReasonCode.BAD_PROTOCOL);
+      long lastBanTime = (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime");
+      Assert.assertTrue(lastBanTime > 0);
+
+      // Replace the two disconnected peers so the next round can free slots again.
+      peers.add(isolatedPeer(peers, true, 100));
+      peers.add(isolatedPeer(peers, false, 100));
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(original.get(1)).disconnect(ReasonCode.SYNC_FAIL);
+      Mockito.verify(original.get(4)).disconnect(ReasonCode.SYNC_FAIL);
+      Assert.assertEquals(lastBanTime,
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime"));
+
+      peers.add(isolatedPeer(peers, true, 101));
+      peers.add(isolatedPeer(peers, false, 101));
+      ReflectUtils.setFieldValue(isolatedService, "lastBanRoundTime",
+          System.currentTimeMillis() - 31_000L);
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(original.get(2)).disconnect(ReasonCode.BAD_PROTOCOL);
+      Mockito.verify(original.get(5)).disconnect(ReasonCode.BAD_PROTOCOL);
+      Assert.assertTrue(
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime") >= lastBanTime);
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testDisconnectIsolated2RecordsPassiveBanRound() {
+    List<PeerConnection> peers = isolatedPeers(0, 26);
+    PeerConnection first = peers.get(0);
+    PeerConnection second = peers.get(1);
+    ResilienceService isolatedService = isolatedService(peers, 65_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(first).disconnect(ReasonCode.BAD_PROTOCOL);
+      Mockito.verify(second).disconnect(ReasonCode.BAD_PROTOCOL);
+      Assert.assertEquals(24, peers.size());
+      Assert.assertTrue(
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime") > 0);
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testDisconnectIsolated2WaitsForStallThreshold() {
+    List<PeerConnection> peers = isolatedPeers(3, 23);
+    ResilienceService isolatedService = isolatedService(peers, 25_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      peers.forEach(peer -> Mockito.verify(peer, Mockito.never()).disconnect(any()));
+      Assert.assertEquals(0L,
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime"));
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testDisconnectIsolated2StopsAfterBlockProgress() {
+    List<PeerConnection> peers = isolatedPeers(3, 23);
+    ResilienceService isolatedService = isolatedService(peers, 65_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+      long lastBanTime = (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime");
+      peers.add(isolatedPeer(peers, true, 100));
+      peers.add(isolatedPeer(peers, false, 100));
+      ChainBaseManager chain = (ChainBaseManager)
+          ReflectUtils.getFieldObject(isolatedService, "chainBaseManager");
+      Mockito.when(chain.getLatestSaveBlockTime()).thenReturn(System.currentTimeMillis());
+
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      peers.forEach(peer -> Mockito.verify(peer, Mockito.never()).disconnect(any()));
+      Assert.assertEquals(26, peers.size());
+      Assert.assertEquals(lastBanTime,
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime"));
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testDisconnectIsolated2EmptyRoundDoesNotDelayBan() {
+    List<PeerConnection> peers = isolatedPeers(2, 0);
+    PeerConnection first = peers.get(0);
+    ResilienceService isolatedService = isolatedService(peers, 65_000L);
+    try {
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      peers.forEach(peer -> Mockito.verify(peer, Mockito.never()).disconnect(any()));
+      Assert.assertEquals(0L,
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime"));
+
+      peers.add(isolatedPeer(peers, true, 100));
+      ReflectUtils.invokeMethod(isolatedService, "disconnectIsolated2");
+
+      Mockito.verify(first).disconnect(ReasonCode.BAD_PROTOCOL);
+      Assert.assertTrue(
+          (long) ReflectUtils.getFieldObject(isolatedService, "lastBanRoundTime") > 0);
+    } finally {
+      isolatedService.close();
+    }
+  }
+
+  @Test
+  public void testClearPeersRemovesDisconnectedPeersAndResetsCounters() {
+    ApplicationContext ctx = (ApplicationContext) ReflectUtils.getFieldObject(p2pEventHandler,
+        "ctx");
+    Channel outbound = createChannel(new InetSocketAddress("203.0.113.1", 10001), true);
+    PeerManager.add(ctx, outbound);
+    PeerManager.add(ctx, createChannel(new InetSocketAddress("203.0.113.2", 10001), false));
+    outbound.markDisconnected();
+    Assert.assertEquals(1, PeerManager.getPeers().size());
+    Assert.assertEquals(1, PeerManager.getActivePeersCount().get());
+    Assert.assertEquals(1, PeerManager.getPassivePeersCount().get());
+
+    clearPeers();
+
+    Assert.assertEquals(Collections.emptyList(),
+        ReflectionTestUtils.getField(PeerManager.class, "peers"));
+    Assert.assertEquals(0, PeerManager.getActivePeersCount().get());
+    Assert.assertEquals(0, PeerManager.getPassivePeersCount().get());
+  }
+
+  private Channel createChannel(InetSocketAddress address, boolean outbound) {
+    Channel channel = new Channel() {
+      @Override
+      public void send(byte[] data) {
+        // Peer-selection tests do not perform socket I/O.
+      }
+    };
+    ReflectUtils.setFieldValue(channel, "inetSocketAddress", address);
+    ReflectUtils.setFieldValue(channel, "inetAddress", address.getAddress());
+    ReflectUtils.setFieldValue(channel, "outbound", outbound);
+    ReflectUtils.setFieldValue(channel, "ctx",
+        Mockito.mock(ChannelHandlerContext.class, Mockito.withSettings().stubOnly()));
+    return channel;
+  }
+
+  private ResilienceService isolatedService(List<PeerConnection> peers, long stalledMillis) {
+    ResilienceService isolatedService = new ResilienceService();
+    TronNetDelegate delegate = Mockito.mock(TronNetDelegate.class);
+    ChainBaseManager chain = Mockito.mock(ChainBaseManager.class);
+    Mockito.when(delegate.getActivePeer()).thenReturn(peers);
+    Mockito.when(chain.getLatestSaveBlockTime())
+        .thenReturn(System.currentTimeMillis() - stalledMillis);
+    ReflectUtils.setFieldValue(isolatedService, "tronNetDelegate", delegate);
+    ReflectUtils.setFieldValue(isolatedService, "chainBaseManager", chain);
+    return isolatedService;
+  }
+
+  private List<PeerConnection> isolatedPeers(int outboundCount, int passiveCount) {
+    List<PeerConnection> peers = new ArrayList<>();
+    for (int i = 0; i < outboundCount + passiveCount; i++) {
+      peers.add(isolatedPeer(peers, i < outboundCount, i));
+    }
+    return peers;
+  }
+
+  private PeerConnection isolatedPeer(List<PeerConnection> peers, boolean outbound, long order) {
+    PeerConnection peer = Mockito.mock(PeerConnection.class);
+    Channel channel = Mockito.mock(Channel.class);
+    Mockito.when(peer.getChannel()).thenReturn(channel);
+    Mockito.when(channel.isOutbound()).thenReturn(outbound);
+    Mockito.when(peer.getLastInteractiveTime()).thenReturn(order);
+    Mockito.doAnswer(invocation -> {
+      peers.remove(peer);
+      return null;
+    }).when(peer).disconnect(any());
+    return peer;
   }
 }

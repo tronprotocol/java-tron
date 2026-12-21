@@ -35,7 +35,6 @@ import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.peer.PeerManager;
 import org.tron.core.net.service.effective.EffectiveCheckService;
 import org.tron.core.net.service.handshake.HandshakeService;
-import org.tron.core.net.service.keepalive.KeepAliveService;
 import org.tron.core.net.service.statistics.MessageStatistics;
 import org.tron.p2p.P2pEventHandler;
 import org.tron.p2p.connection.Channel;
@@ -84,9 +83,6 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
   private PbftMsgHandler pbftMsgHandler;
 
   @Autowired
-  private KeepAliveService keepAliveService;
-
-  @Autowired
   private EffectiveCheckService effectiveCheckService;
 
   private byte MESSAGE_MAX_TYPE = 127;
@@ -111,7 +107,7 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
   }
 
   @Override
-  public synchronized void onDisconnect(Channel channel) {
+  public void onDisconnect(Channel channel) {
     PeerConnection peerConnection = PeerManager.remove(channel);
     if (peerConnection != null) {
       peerConnection.onDisconnect();
@@ -124,6 +120,16 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
     PeerConnection peerConnection = PeerManager.getPeerConnection(c);
     if (peerConnection == null) {
       logger.warn("Receive msg from unknown peer {}", c.getInetSocketAddress());
+      return;
+    }
+    if (peerConnection.isDisconnect()) {
+      return;
+    }
+
+    if (peerConnection.getHelloMessageReceive() == null
+        && data[0] != MessageTypes.P2P_HELLO.asByte()
+        && data[0] != MessageTypes.P2P_DISCONNECT.asByte()) {
+      peerConnection.disconnect(Protocol.ReasonCode.BAD_PROTOCOL);
       return;
     }
 
@@ -157,14 +163,10 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
 
       peer.getPeerStatistics().messageStatistics.addTcpInMessage(msg);
       if (PeerConnection.needToLog(msg)) {
-        logger.info("Receive message from  peer: {}, {}", peer.getInetSocketAddress(), msg);
+        logger.info("Receive message from peer: {}, {}", peer.getInetSocketAddress(), msg);
       }
 
       switch (type) {
-        case P2P_PING:
-        case P2P_PONG:
-          keepAliveService.processMessage(peer, msg);
-          break;
         case P2P_HELLO:
           handshakeService.processHelloMessage(peer, (HelloMessage) msg);
           break;
@@ -226,9 +228,6 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
       if (count + currentSize > maxCountIn10s) {
         logger.warn("Drop TRX inv from {}, window:{}, cur:{}, max:{}",
             peer.getInetAddress(), count, currentSize, maxCountIn10s);
-        if (Args.getInstance().isOpenPrintLog()) {
-          logger.warn("[overload] Drop tx list: {}", msg.getHashList());
-        }
         return false;
       }
     } else if (invType == InventoryType.BLOCK) {
@@ -300,13 +299,8 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
           code = Protocol.ReasonCode.UNKNOWN;
           break;
       }
-      if (type.equals(P2pException.TypeEnum.BAD_MESSAGE)) {
-        logger.error("Message from {} process failed, {} \n type: ({})",
-            peer.getInetSocketAddress(), msg, type, ex);
-      } else {
-        logger.warn("Message from {} process failed, {} \n type: ({}), detail: {}",
-            peer.getInetSocketAddress(), msg, type, ex.getMessage());
-      }
+      logger.warn("Message from {} process failed, {} \n type: ({}), detail: {}",
+          peer.getInetSocketAddress(), msg, type, ex.getMessage());
     } else {
       code = Protocol.ReasonCode.UNKNOWN;
       logger.warn("Message from {} process failed, {}",

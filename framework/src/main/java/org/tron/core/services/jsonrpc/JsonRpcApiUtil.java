@@ -4,10 +4,15 @@ import com.google.common.base.Throwables;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
+import com.googlecode.jsonrpc4j.JsonRpcMethod;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -15,7 +20,6 @@ import org.bouncycastle.util.encoders.Hex;
 import org.tron.api.GrpcAPI.AssetIssueList;
 import org.tron.common.crypto.Hash;
 import org.tron.common.math.StrictMathWrapper;
-import org.tron.common.parameter.CommonParameter;
 import org.tron.common.runtime.vm.DataWord;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
@@ -24,6 +28,7 @@ import org.tron.common.utils.Sha256Hash;
 import org.tron.common.utils.StringUtil;
 import org.tron.core.Wallet;
 import org.tron.core.exception.jsonrpc.JsonRpcInvalidParamsException;
+import org.tron.core.exception.jsonrpc.JsonRpcPrunedHistoryException;
 import org.tron.protos.Protocol.Block;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
@@ -62,9 +67,25 @@ public class JsonRpcApiUtil {
   public static final String TAG_PENDING_SUPPORT_ERROR = "TAG pending not supported";
   public static final String TAG_SAFE_SUPPORT_ERROR = "TAG safe not supported";
   public static final String BLOCK_NUM_ERROR = "invalid block number";
+  public static final String PRUNED_HISTORY_ERROR = "Pruned history unavailable";
   public static final String TX_INDEX_ERROR = "invalid index value";
 
   private static final SecureRandom random = new SecureRandom();
+
+  /** Returns the RPC names and Java aliases exposed by the API interface. */
+  public static Set<String> collectMethodNames(Class<?> serviceInterface) {
+    Set<String> names = new HashSet<>();
+    for (Method method : serviceInterface.getMethods()) {
+      JsonRpcMethod annotation = method.getAnnotation(JsonRpcMethod.class);
+      if (annotation == null || !annotation.required()) {
+        names.add(method.getName());
+      }
+      if (annotation != null) {
+        names.add(annotation.value());
+      }
+    }
+    return Collections.unmodifiableSet(names);
+  }
 
   public static byte[] convertToTronAddress(byte[] address) {
     byte[] newAddress = new byte[21];
@@ -113,7 +134,7 @@ public class JsonRpcApiUtil {
 
   public static String getBlockID(Block block) {
     long blockNum = block.getBlockHeader().getRawData().getNumber();
-    byte[] blockHash = Sha256Hash.of(true, block.getBlockHeader().getRawData().toByteArray())
+    byte[] blockHash = Sha256Hash.of(block.getBlockHeader().getRawData().toByteArray())
         .getByteString().toByteArray();
     byte[] numBytes = Longs.toByteArray(blockNum);
     byte[] hash = new byte[blockHash.length];
@@ -215,7 +236,7 @@ public class JsonRpcApiUtil {
   }
 
   public static String getTxID(Transaction transaction) {
-    return ByteArray.toHexString(Sha256Hash.hash(true, transaction.getRawData().toByteArray()));
+    return ByteArray.toHexString(Sha256Hash.hash(transaction.getRawData().toByteArray()));
   }
 
   public static long getTransactionAmount(Transaction.Contract contract, String hash,
@@ -556,9 +577,7 @@ public class JsonRpcApiUtil {
   public static long getEnergyUsageTotal(Transaction transaction, Wallet wallet) {
     long energyUsageTotal = 0;
 
-    byte[] txHash = Sha256Hash
-        .hash(CommonParameter.getInstance().isECKeyCryptoEngine(),
-            transaction.getRawData().toByteArray());
+    byte[] txHash = Sha256Hash.hash(transaction.getRawData().toByteArray());
     TransactionInfo transactionInfo = wallet
         .getTransactionInfoById(ByteString.copyFrom(txHash));
     if (transactionInfo != null) {
@@ -636,7 +655,7 @@ public class JsonRpcApiUtil {
       return wallet.getHeadBlockNum();
     }
     if (EARLIEST_STR.equalsIgnoreCase(tag)) {
-      return 0;
+      return resolveEarliestBlockNum(wallet);
     }
     if (FINALIZED_STR.equalsIgnoreCase(tag)) {
       return wallet.getSolidBlockNum();
@@ -698,6 +717,47 @@ public class JsonRpcApiUtil {
       throw new JsonRpcInvalidParamsException("Incorrect hex syntax");
     }
     return parseBlockNumber(blockNumOrTag);
+  }
+
+  /**
+   * The lowest block for which everything the node persists is available; what "earliest"
+   * resolves to. On a LiteNode this is the
+   * lowest receipt block when receipts are persisted, otherwise the lowest block (receipt endpoints
+   * answer 4444 on such a node regardless of this value). On a FullNode it is genesis.
+   */
+  public static long resolveEarliestBlockNum(Wallet wallet) {
+    if (!wallet.isLiteNode()) {
+      return 0;
+    }
+    long lowestReceiptBlockNum = wallet.getLowestBlockNumOfReceiptStore();
+    return lowestReceiptBlockNum == Long.MAX_VALUE
+        ? wallet.getLowestBlockNum() : lowestReceiptBlockNum;
+  }
+
+  /**
+   * Rejects a query for a block below the LiteNode pruning cutoff with error code 4444.
+   * Raw primitive — no genesis exemption; callers own that semantics.
+   */
+  public static void checkPrunedBlockHistory(long blockNum, Wallet wallet)
+      throws JsonRpcPrunedHistoryException {
+    if (wallet.isLiteNode() && blockNum < wallet.getLowestBlockNum()) {
+      throw new JsonRpcPrunedHistoryException(PRUNED_HISTORY_ERROR);
+    }
+  }
+
+  /**
+   * Receipt form of {@link #checkPrunedBlockHistory(long, Wallet)} for endpoints that read
+   * receipts or logs; their lower bound is the lowest receipt block. Same raw-primitive
+   * contract. Receipt persistence is a per-node switch independent of node type, so a node
+   * that never persists receipts is rejected before the LiteNode gate.
+   */
+  public static void checkPrunedReceiptHistory(long blockNum, Wallet wallet)
+      throws JsonRpcPrunedHistoryException {
+    long lowestReceiptBlockNum = wallet.getLowestBlockNumOfReceiptStore();
+    if (lowestReceiptBlockNum == Long.MAX_VALUE
+        || (wallet.isLiteNode() && blockNum < lowestReceiptBlockNum)) {
+      throw new JsonRpcPrunedHistoryException(PRUNED_HISTORY_ERROR);
+    }
   }
 
   /**

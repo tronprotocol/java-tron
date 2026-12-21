@@ -1,6 +1,7 @@
 package org.tron.core.services;
 
 import com.google.protobuf.ByteString;
+import java.lang.management.ThreadMXBean;
 import java.net.InetSocketAddress;
 import javax.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -8,7 +9,9 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.springframework.context.ApplicationContext;
+import org.springframework.test.util.AopTestUtils;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.entity.NodeInfo;
@@ -66,6 +69,22 @@ public class NodeInfoServiceTest extends BaseTest {
     Assert.assertEquals(nodeInfo.getConfigNodeInfo().getCodeVersion(), Version.getVersion());
     Assert.assertEquals(1, nodeInfo.getCheatWitnessInfoMap().size());
     logger.info("{}", JSON.toJSONString(nodeInfo));
+  }
+
+  @Test
+  public void testNoDeadlockDetection() {
+    NodeInfoService target = AopTestUtils.getUltimateTargetObject(nodeInfoService);
+    Object original = ReflectUtils.getFieldObject(target, "threadMXBean");
+    ThreadMXBean threadMXBean = Mockito.mock(ThreadMXBean.class);
+    ReflectUtils.setFieldValue(target, "threadMXBean", threadMXBean);
+    try {
+      NodeInfo nodeInfo = nodeInfoService.getNodeInfo();
+      Mockito.verify(threadMXBean).getThreadCount();
+      Mockito.verify(threadMXBean, Mockito.never()).findDeadlockedThreads();
+      Assert.assertEquals(0, nodeInfo.getMachineInfo().getDeadLockThreadCount());
+    } finally {
+      ReflectUtils.setFieldValue(target, "threadMXBean", original);
+    }
   }
 
   private void addPeer() {

@@ -4,7 +4,6 @@ import static org.tron.common.math.Maths.max;
 import static org.tron.common.math.Maths.min;
 import static org.tron.common.runtime.InternalTransaction.TrxType.TRX_CONTRACT_CALL_TYPE;
 import static org.tron.common.runtime.InternalTransaction.TrxType.TRX_CONTRACT_CREATION_TYPE;
-import static org.tron.protos.contract.Common.ResourceCode.ENERGY;
 
 import java.util.Objects;
 import lombok.Getter;
@@ -18,7 +17,6 @@ import org.tron.common.runtime.vm.DataWord;
 import org.tron.common.utils.DecodeUtil;
 import org.tron.common.utils.ForkController;
 import org.tron.common.utils.Sha256Hash;
-import org.tron.common.utils.StringUtil;
 import org.tron.common.utils.WalletUtil;
 import org.tron.core.Constant;
 import org.tron.core.capsule.AccountCapsule;
@@ -141,7 +139,7 @@ public class TransactionTrace {
           .get(triggerContractFromTransaction.getContractAddress().toByteArray());
       if (contract == null) {
         throw new ContractValidateException(String.format("contract: %s is not in contract store",
-            StringUtil.encode58Check(triggerContractFromTransaction
+            WalletUtil.getAddressString(triggerContractFromTransaction
                 .getContractAddress().toByteArray())));
 
       }
@@ -263,20 +261,31 @@ public class TransactionTrace {
 
       // just fo caller is not origin, we set the related field for origin account
       if (origin != null && !caller.getAddress().equals(origin.getAddress())) {
-        resetAccountUsage(origin,
+        energyProcessor.resetAccountUsage(origin,
             receipt.getOriginEnergyUsage(),
             receipt.getOriginEnergyWindowSize(),
             receipt.getOriginEnergyMergedUsage(),
             receipt.getOriginEnergyMergedWindowSize(),
-            receipt.getOriginEnergyWindowSizeV2());
+            receipt.getOriginEnergyWindowSizeV2(),
+            receipt.getOriginEnergyMergedWindowSizeV2());
       }
 
-      resetAccountUsage(caller,
+      energyProcessor.resetAccountUsage(caller,
           receipt.getCallerEnergyUsage(),
           receipt.getCallerEnergyWindowSize(),
           receipt.getCallerEnergyMergedUsage(),
           receipt.getCallerEnergyMergedWindowSize(),
-          receipt.getCallerEnergyWindowSizeV2());
+          receipt.getCallerEnergyWindowSizeV2(),
+          receipt.getCallerEnergyMergedWindowSizeV2());
+      // payEnergyBill returns before storing the account when usage is zero, which keeps the
+      // committed Stake 2.0 reservation. Same-address origin is a second unmodified load.
+      if (dynamicPropertiesStore.allowTvmResourceOptimization()
+          && receipt.getEnergyUsageTotal() <= 0) {
+        if (origin != null && !caller.getAddress().equals(origin.getAddress())) {
+          accountStore.put(origin.getAddress().toByteArray(), origin);
+        }
+        accountStore.put(caller.getAddress().toByteArray(), caller);
+      }
     }
     receipt.payEnergyBill(
         dynamicPropertiesStore, accountStore, forkController,
@@ -285,43 +294,6 @@ public class TransactionTrace {
         percent, originEnergyLimit,
         energyProcessor,
         EnergyProcessor.getHeadSlot(dynamicPropertiesStore));
-  }
-
-  private void resetAccountUsage(AccountCapsule accountCap,
-      long usage, long size, long mergedUsage, long mergedSize, long size2) {
-    if (dynamicPropertiesStore.supportAllowCancelAllUnfreezeV2()) {
-      resetAccountUsageV2(accountCap, usage, size, mergedUsage, mergedSize, size2);
-      return;
-    }
-    long currentSize = accountCap.getWindowSize(ENERGY);
-    long currentUsage = accountCap.getEnergyUsage();
-    // Drop the pre consumed frozen energy
-    long newArea = currentUsage * currentSize
-        - (mergedUsage * mergedSize - usage * size);
-    // If area merging happened during suicide, use the current window size
-    long newSize = mergedSize == currentSize ? size : currentSize;
-    // Calc new usage by fixed x-axes
-    long newUsage = max(0, newArea / newSize, dynamicPropertiesStore.disableJavaLangMath());
-    // Reset account usage and window size
-    accountCap.setEnergyUsage(newUsage);
-    accountCap.setNewWindowSize(ENERGY, newUsage == 0 ? 0L : newSize);
-  }
-
-  private void resetAccountUsageV2(AccountCapsule accountCap,
-      long usage, long size, long mergedUsage, long mergedSize, long size2) {
-    long currentSize = accountCap.getWindowSize(ENERGY);
-    long currentSize2 = accountCap.getWindowSizeV2(ENERGY);
-    long currentUsage = accountCap.getEnergyUsage();
-    // Drop the pre consumed frozen energy
-    long newArea = currentUsage * currentSize - (mergedUsage * mergedSize - usage * size);
-    // If area merging happened during suicide, use the current window size
-    long newSize = mergedSize == currentSize ? size : currentSize;
-    long newSize2 = mergedSize == currentSize ? size2 : currentSize2;
-    // Calc new usage by fixed x-axes
-    long newUsage = max(0, newArea / newSize, dynamicPropertiesStore.disableJavaLangMath());
-    // Reset account usage and window size
-    accountCap.setEnergyUsage(newUsage);
-    accountCap.setNewWindowSizeV2(ENERGY, newUsage == 0 ? 0L : newSize2);
   }
 
   public boolean checkNeedRetry() {
