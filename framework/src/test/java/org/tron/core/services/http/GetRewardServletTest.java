@@ -94,6 +94,30 @@ public class GetRewardServletTest extends BaseTest {
   }
 
   @Test
+  public void getRewardByMultiLineJsonWithCommentTest() {
+    int expect = 138181;
+    // Java-style comments are accepted by the JSON parser, so a line comment in a
+    // multi-line body must not swallow the fields on the following lines.
+    String jsonParam = "{\n"
+        + "  // super representative\n"
+        + "  \"address\": \"TNboetpFgv9SqMoHvaVt626NLXETnbdW1K\"\n"
+        + "}";
+    MockHttpServletRequest request = createRequest("application/json");
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    request.setContent(jsonParam.getBytes());
+    try {
+      getRewardServlet.doPost(request, response);
+      String contentAsString = response.getContentAsString();
+      JSONObject result = JSONObject.parseObject(contentAsString);
+      Assert.assertNull(result.get("Error"));
+      int reward = (int)result.get("reward");
+      Assert.assertEquals(expect, reward);
+    } catch (UnsupportedEncodingException e) {
+      Assert.fail(e.getMessage());
+    }
+  }
+
+  @Test
   public void getRewardValueTest() {
     int expect = 138181;
     MockHttpServletRequest request = createRequest("application/x-www-form-urlencoded");
