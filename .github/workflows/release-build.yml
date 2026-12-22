@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euxo pipefail
           apt-get update
-          apt-get install -y git unzip build-essential
+          # git keeps a .git checkout for git.properties; unzip is used by the smoke test.
+          apt-get install -y --no-install-recommends git unzip
 
       - name: Checkout source commit
         uses: actions/checkout@v5

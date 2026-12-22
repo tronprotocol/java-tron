@@ -246,11 +246,12 @@ jobs:
       GRADLE_USER_HOME: /github/home/.gradle
 
     steps:
-      - name: Install dependencies (Debian + build tools)
+      - name: Install dependencies
         run: |
           set -euxo pipefail
           apt-get update
-          apt-get install -y git wget unzip build-essential curl jq
+          # git keeps a .git checkout for the build.
+          apt-get install -y --no-install-recommends git
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -332,11 +333,12 @@ jobs:
       contents: read
 
     steps:
-      - name: Install dependencies (Debian + build tools)
+      - name: Install dependencies
         run: |
           set -euxo pipefail
           apt-get update
-          apt-get install -y git wget unzip build-essential curl jq
+          # git keeps a .git checkout for the build.
+          apt-get install -y --no-install-recommends git
 
       - name: Checkout code
         uses: actions/checkout@v5
