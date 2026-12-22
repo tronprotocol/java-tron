@@ -61,6 +61,8 @@ import org.tron.common.utils.ReflectUtils;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.common.utils.StringUtil;
 import org.tron.common.utils.Utils;
+import org.tron.consensus.base.Param;
+import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.dpos.DposSlot;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.Constant;
@@ -1680,6 +1682,46 @@ public class ManagerTest extends BaseMethodTest {
     // cleanup
     dbManager.getPendingTransactions().clear();
     pushQ.clear();
+  }
+
+  @Test
+  public void generateBlockPastDeadlineKeepsPendingTransaction() {
+    assertGenerateBlockPastDeadlineKeepsTransaction(dbManager.getPendingTransactions());
+  }
+
+  @Test
+  public void generateBlockPastDeadlineKeepsRePushTransaction() {
+    assertGenerateBlockPastDeadlineKeepsTransaction(dbManager.getRePushTransactions());
+  }
+
+  private void assertGenerateBlockPastDeadlineKeepsTransaction(
+      BlockingQueue<TransactionCapsule> queue) {
+    dbManager.getPendingTransactions().clear();
+    dbManager.getRePushTransactions().clear();
+    TransactionCapsule trx = new TransactionCapsule(
+        TransferContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFromUtf8("owner"))
+            .setToAddress(ByteString.copyFromUtf8("to"))
+            .setAmount(1).build(),
+        ContractType.TransferContract);
+    queue.add(trx);
+
+    byte[] key = ByteArray.fromHexString(privateKey);
+    ByteString witness = ByteString.copyFrom(PublicMethod.getAddressByteByPrivateKey(privateKey));
+    Miner miner = Param.getInstance().new Miner(key, witness, witness);
+    long now = System.currentTimeMillis();
+
+    try {
+      BlockCapsule block = dbManager.generateBlock(miner, now, now - 1);
+
+      Assert.assertNotNull(block);
+      Assert.assertTrue(block.getTransactions().isEmpty());
+      Assert.assertEquals(1, queue.size());
+      Assert.assertEquals(trx.getTransactionId(), queue.peek().getTransactionId());
+    } finally {
+      dbManager.getPendingTransactions().clear();
+      dbManager.getRePushTransactions().clear();
+    }
   }
 
   public void adjustBalance(AccountStore accountStore, byte[] accountAddress, long amount)
