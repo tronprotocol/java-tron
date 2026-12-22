@@ -1,5 +1,6 @@
 package org.tron.core.net.peer;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.protos.Protocol.Inventory.InventoryType;
@@ -8,17 +9,20 @@ import org.tron.protos.Protocol.Inventory.InventoryType;
 public class Item {
 
   @Getter
-  private Sha256Hash hash;
+  private final Sha256Hash hash;
   @Getter
-  private InventoryType type;
+  private final InventoryType type;
   @Getter
-  private long time;
+  private final long time;
+  @Getter(AccessLevel.NONE)
+  private final int idHash;
 
 
   public Item(Sha256Hash hash, InventoryType type) {
     this.hash = hash;
     this.type = type;
     this.time = System.currentTimeMillis();
+    this.idHash = hash.hashCode();
   }
 
   @Override
@@ -36,7 +40,7 @@ public class Item {
 
   @Override
   public int hashCode() {
-    return hash.hashCode();
+    return idHash;
   }
 
   @Override
