@@ -2115,6 +2115,7 @@ public class ManagerTest extends BaseMethodTest {
 
   private void assertGenerateBlockPastDeadlineKeepsTransaction(
       BlockingQueue<TransactionCapsule> queue) {
+    dbManager.stopRePushThread();
     dbManager.getPendingTransactions().clear();
     dbManager.getRePushTransactions().clear();
     TransactionCapsule trx = new TransactionCapsule(
