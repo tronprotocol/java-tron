@@ -66,6 +66,7 @@ import org.tron.core.exception.TransactionExpirationException;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.store.AccountStore;
 import org.tron.core.store.DynamicPropertiesStore;
+import org.tron.protos.Protocol.AccountType;
 import org.tron.protos.Protocol.Key;
 import org.tron.protos.Protocol.Permission;
 import org.tron.protos.Protocol.Permission.PermissionType;
@@ -100,8 +101,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   private static final long SLOW_SIG_VERIFY_MS = 50;
 
   private Transaction transaction;
-  @Setter
-  private boolean isVerified = false;
+  @Getter
+  private volatile boolean isVerified = false;
   @Setter
   @Getter
   private long blockNum = -1;
@@ -116,7 +117,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   @Setter
   private long order;
   private byte[] ownerAddress;
-  private Sha256Hash id;
+  private volatile Sha256Hash id;
 
   @Getter
   @Setter
@@ -231,7 +232,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
    *  @see ForkController#init(org.tron.core.ChainBaseManager)
    */
   public static long checkWeight(Permission permission, List<ByteString> sigs, byte[] hash,
-      List<ByteString> approveList)
+      List<ByteString> approveList, boolean strictEcdsaValidation)
       throws SignatureException, PermissionException, SignatureFormatException {
     long currentWeight = 0;
     if (sigs.size() > permission.getKeysCount()) {
@@ -241,13 +242,13 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     }
     HashMap addMap = new HashMap();
     for (ByteString sig : sigs) {
-      if (sig.size() < 65) {
+      if (sig.size() < 65
+          || (strictEcdsaValidation && !SignUtils.isValidLength(sig.size()))) {
         throw new SignatureFormatException(
             "Signature size is " + sig.size());
       }
       String base64 = TransactionCapsule.getBase64FromByteString(sig);
-      byte[] address = SignUtils
-          .signatureToAddress(hash, base64, CommonParameter.getInstance().isECKeyCryptoEngine());
+      byte[] address = SignUtils.signatureToAddress(hash, base64, strictEcdsaValidation);
       long weight = getWeight(permission, address);
       if (weight == 0) {
         throw new PermissionException(
@@ -315,11 +316,10 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     Transaction transaction = tx.toBuilder().clearRawData()
         .setRawData(rawBuilder).build();
 
-    byte[] mergedByte = Bytes.concat(Sha256Hash
-            .of(CommonParameter.getInstance().isECKeyCryptoEngine(), tokenId.getBytes()).getBytes(),
+    byte[] mergedByte = Bytes.concat(
+        Sha256Hash.of(tokenId.getBytes()).getBytes(),
         transaction.getRawData().toByteArray());
-    return Sha256Hash.of(CommonParameter
-        .getInstance().isECKeyCryptoEngine(), mergedByte).getBytes();
+    return Sha256Hash.of(mergedByte).getBytes();
   }
 
   // todo mv this static function to capsule util
@@ -488,7 +488,9 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
       throw new PermissionException("permission isn't exit");
     }
     checkPermission(permissionId, permission, contract);
-    long weight = checkWeight(permission, transaction.getSignatureList(), hash, null);
+    boolean strictEcdsaValidation = dynamicPropertiesStore.allowStrictEcdsaValidation();
+    long weight = checkWeight(permission, transaction.getSignatureList(), hash, null,
+        strictEcdsaValidation);
     if (weight >= permission.getThreshold()) {
       return true;
     }
@@ -577,59 +579,19 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
 
   public Sha256Hash getMerkleHash() {
     byte[] transBytes = this.transaction.toByteArray();
-    return Sha256Hash.of(CommonParameter.getInstance().isECKeyCryptoEngine(),
-        transBytes);
+    return Sha256Hash.of(transBytes);
   }
 
   private Sha256Hash getRawHash() {
-    return Sha256Hash.of(CommonParameter.getInstance().isECKeyCryptoEngine(),
-        this.transaction.getRawData().toByteArray());
+    return Sha256Hash.of(this.transaction.getRawData().toByteArray());
   }
 
-  public void sign(byte[] privateKey) {
-    SignInterface cryptoEngine = SignUtils
-        .fromPrivate(privateKey, CommonParameter.getInstance().isECKeyCryptoEngine());
+  public synchronized void sign(byte[] privateKey) {
+    SignInterface cryptoEngine = SignUtils.fromPrivate(privateKey);
     ByteString sig = ByteString.copyFrom(cryptoEngine.Base64toBytes(cryptoEngine
         .signHash(getTransactionId().getBytes())));
     this.transaction = this.transaction.toBuilder().addSignature(sig).build();
-  }
-
-  public void addSign(byte[] privateKey, AccountStore accountStore)
-      throws PermissionException, SignatureException, SignatureFormatException {
-    Transaction.Contract contract = this.transaction.getRawData().getContract(0);
-    int permissionId = contract.getPermissionId();
-    byte[] owner = getOwnerAddress();
-    AccountCapsule account = accountStore.get(owner);
-    if (account == null) {
-      throw new PermissionException("Account is not exist!");
-    }
-    Permission permission = account.getPermissionById(permissionId);
-    if (permission == null) {
-      throw new PermissionException("permission isn't exit");
-    }
-    checkPermission(permissionId, permission, contract);
-    List<ByteString> approveList = new ArrayList<>();
-    SignInterface cryptoEngine = SignUtils
-        .fromPrivate(privateKey, CommonParameter.getInstance().isECKeyCryptoEngine());
-    byte[] address = cryptoEngine.getAddress();
-    if (this.transaction.getSignatureCount() > 0) {
-      checkWeight(permission, this.transaction.getSignatureList(),
-          this.getTransactionId().getBytes(),
-          approveList);
-      if (approveList.contains(ByteString.copyFrom(address))) {
-        throw new PermissionException(encode58Check(address) + " had signed!");
-      }
-    }
-
-    long weight = getWeight(permission, address);
-    if (weight == 0) {
-      throw new PermissionException(
-          ByteArray.toHexString(privateKey) + "'s address is " + encode58Check(address)
-              + " but it is not contained of permission.");
-    }
-    ByteString sig = ByteString.copyFrom(cryptoEngine.Base64toBytes(cryptoEngine
-        .signHash(getTransactionId().getBytes())));
-    this.transaction = this.transaction.toBuilder().addSignature(sig).build();
+    this.isVerified = false;
   }
 
   private static void checkPermission(int permissionId, Permission permission, Transaction.Contract contract) throws PermissionException {
@@ -695,7 +657,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   /**
    * validate signature
    */
-  public boolean validateSignature(AccountStore accountStore,
+  public synchronized boolean validateSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
     if (!isVerified) {
       //Do not support multi contracts in one transaction
@@ -718,17 +680,29 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     return true;
   }
 
-  public Sha256Hash getTransactionId() {
-    if (this.id == null) {
-      this.id = getRawHash();
-    }
-    return this.id;
+  public synchronized void setVerified(boolean verified) {
+    isVerified = verified;
   }
 
-  private void setRawData(Transaction.raw rawData) {
+  public Sha256Hash getTransactionId() {
+    Sha256Hash cachedId = this.id;
+    if (cachedId != null) {
+      return cachedId;
+    }
+    // Serialize cache population with raw_data replacement.
+    synchronized (this) {
+      if (this.id == null) {
+        this.id = getRawHash();
+      }
+      return this.id;
+    }
+  }
+
+  private synchronized void setRawData(Transaction.raw rawData) {
     this.transaction = this.transaction.toBuilder().setRawData(rawData).build();
-    // invalidate trxId
+    // Cached identity and verification are bound to raw_data.
     this.id = null;
+    this.isVerified = false;
   }
 
   @Override
@@ -915,5 +889,23 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
 
   public int getContractCount() {
     return this.getInstance().getRawData().getContractCount();
+  }
+
+  public boolean hasAuths() {
+    return this.getInstance().getRawData().getAuthsCount() > 0;
+  }
+
+  public boolean isAccountCreateNonNormalType() {
+    raw rawData = this.getInstance().getRawData();
+    if (rawData.getContractCount() == 0
+        || rawData.getContract(0).getType() != ContractType.AccountCreateContract) {
+      return false;
+    }
+    try {
+      return rawData.getContract(0).getParameter().unpack(AccountCreateContract.class)
+          .getType() != AccountType.Normal;
+    } catch (InvalidProtocolBufferException e) {
+      return false;
+    }
   }
 }

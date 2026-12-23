@@ -20,7 +20,13 @@ public class MetricKeys {
     public static final String SR_SET_CHANGE = "tron:sr_set_change";
     public static final String P2P_ERROR = "tron:p2p_error";
     public static final String P2P_DISCONNECT = "tron:p2p_disconnect";
+    public static final String TX_REJECT = "tron:tx_reject";
     public static final String INTERNAL_SERVICE_FAIL = "tron:internal_service_fail";
+    // verification counters for the bounded fetch latency estimator rollout
+    public static final String BLOCK_FETCH_ARMED = "tron:block_fetch_armed";
+    public static final String BLOCK_FETCH_SECONDARY = "tron:block_fetch_secondary";
+    public static final String BLOCK_ALREADY_KNOWN = "tron:block_already_known";
+    public static final String GRPC_ADMISSION_REJECT = "tron:grpc_admission_reject";
 
     private Counter() {
       throw new IllegalStateException("Counter");
@@ -37,9 +43,25 @@ public class MetricKeys {
     public static final String DB_SST_LEVEL = "tron:db_sst_level";
     public static final String MANAGER_QUEUE = "tron:manager_queue_size";
     public static final String TX_CACHE = "tron:tx_cache";
+    // per local consensus witness miner; value 1, label is the Base58Check witness address
+    public static final String WITNESS_ADDRESS = "tron:witness_address";
+    // numeric backup-election role of this node: 0 = init, 1 = master, 2 = slaver
+    public static final String NODE_ROLE = "tron:node_role";
+    // witness flag of this node: 0 = not witness, 1 = witness
+    public static final String IS_WITNESS = "tron:is_witness";
 
     private Gauge() {
       throw new IllegalStateException("Gauge");
+    }
+
+  }
+
+  // Info
+  public static class Info {
+    public static final String NODE_INFO = "tron:node";
+
+    private Info() {
+      throw new IllegalStateException("Info");
     }
 
   }
@@ -50,7 +72,6 @@ public class MetricKeys {
     public static final String GRPC_SERVICE_LATENCY = "tron:grpc_service_latency_seconds";
     public static final String JSONRPC_SERVICE_LATENCY = "tron:jsonrpc_service_latency_seconds";
     public static final String MINER_LATENCY = "tron:miner_latency_seconds";
-    public static final String PING_PONG_LATENCY = "tron:ping_pong_latency_seconds";
     public static final String VERIFY_SIGN_LATENCY = "tron:verify_sign_latency_seconds";
     public static final String LOCK_ACQUIRE_LATENCY = "tron:lock_acquire_latency_seconds";
     public static final String BLOCK_PROCESS_LATENCY = "tron:block_process_latency_seconds";

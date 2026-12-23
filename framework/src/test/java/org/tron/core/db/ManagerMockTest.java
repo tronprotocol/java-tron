@@ -1,18 +1,23 @@
 package org.tron.core.db;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.google.protobuf.Any;
@@ -23,9 +28,12 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -35,8 +43,6 @@ import org.junit.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
-import org.mockito.invocation.InvocationOnMock;
-import org.mockito.stubbing.Answer;
 
 import org.tron.common.cron.CronExpression;
 import org.tron.common.logsfilter.EventPluginLoader;
@@ -47,6 +53,7 @@ import org.tron.common.runtime.ProgramResult;
 import org.tron.common.runtime.vm.LogInfo;
 import org.tron.common.utils.Pair;
 import org.tron.common.utils.Sha256Hash;
+import org.tron.consensus.Consensus;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.TransactionCapsule;
@@ -67,6 +74,7 @@ import org.tron.core.store.AccountStore;
 import org.tron.core.store.BalanceTraceStore;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol;
+import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.contract.BalanceContract;
 
 @Slf4j
@@ -77,66 +85,86 @@ public class ManagerMockTest {
   }
 
   @Test
+  public void testDisabledCacheSkipsBlockTransactions() throws Exception {
+    Manager manager = new Manager();
+    BlockCapsule block = mock(BlockCapsule.class);
+    CommonParameter parameter = new CommonParameter();
+    parameter.setTrxCacheEnable(false);
+
+    try (MockedStatic<CommonParameter> parameters = mockStatic(CommonParameter.class)) {
+      parameters.when(CommonParameter::getInstance).thenReturn(parameter);
+      updateCache(manager, block);
+    }
+
+    assertEquals(0, manager.getTransactionIdCache().size());
+    verifyNoInteractions(block);
+  }
+
+  @Test
+  public void testEnabledCacheStoresEveryTransactionId() throws Exception {
+    Manager manager = new Manager();
+    TransactionCapsule first = transaction(1);
+    TransactionCapsule second = transaction(2);
+    BlockCapsule block = mock(BlockCapsule.class);
+    when(block.getTransactions()).thenReturn(Arrays.asList(first, second));
+    CommonParameter parameter = new CommonParameter();
+    parameter.setTrxCacheEnable(true);
+
+    try (MockedStatic<CommonParameter> parameters = mockStatic(CommonParameter.class)) {
+      parameters.when(CommonParameter::getInstance).thenReturn(parameter);
+      updateCache(manager, block);
+    }
+
+    assertEquals(2, manager.getTransactionIdCache().size());
+    for (TransactionCapsule transaction : Arrays.asList(first, second)) {
+      Sha256Hash copy = Sha256Hash.wrap(transaction.getTransactionId().getBytes().clone());
+      assertEquals(Boolean.TRUE, manager.getTransactionIdCache().getIfPresent(copy));
+    }
+  }
+
+  @Test
   public void processTransactionCostTimeMoreThan100() throws Exception {
-    TransactionTrace traceMock = mock(TransactionTrace.class);
-    BandwidthProcessor bandwidthProcessorMock = mock(BandwidthProcessor.class);
-    try (MockedConstruction<TransactionTrace> mockedConstruction2
-             = mockConstruction(TransactionTrace.class,(mock, context) -> {
-               when(mock).thenReturn(traceMock); });
-         MockedConstruction<BandwidthProcessor> mockedConstruction3
-             = mockConstruction(BandwidthProcessor.class,(mock, context) -> {
-               when(mock).thenReturn(bandwidthProcessorMock);
-             });
+    ProgramResult result = new ProgramResult();
+    result.setResultCode(Protocol.Transaction.Result.contractResult.SUCCESS);
+    try (MockedConstruction<TransactionTrace> traces
+             = mockConstruction(TransactionTrace.class, (trace, context) ->
+                 when(trace.getRuntimeResult()).thenReturn(result));
          MockedStatic<TransactionUtil> mockedStatic = mockStatic(TransactionUtil.class)) {
-      Manager dbManager = mock(Manager.class);
+      Manager dbManager = spy(new Manager());
       BalanceContract.TransferContract transferContract =
           BalanceContract.TransferContract.newBuilder()
               .setAmount(10)
               .setOwnerAddress(ByteString.copyFromUtf8("aaa"))
               .setToAddress(ByteString.copyFromUtf8("bbb"))
               .build();
-      StringBuilder sb = new StringBuilder();
-      for (int i = 0; i < 6666; i++) {
-        sb.append("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-      }
       Protocol.Transaction transaction = Protocol.Transaction.newBuilder().setRawData(
           Protocol.Transaction.raw.newBuilder()
-              .setData(ByteString.copyFrom(sb.toString().getBytes(StandardCharsets.UTF_8)))
               .addContract(
                   Protocol.Transaction.Contract.newBuilder()
                       .setParameter(Any.pack(transferContract))
                       .setType(Protocol.Transaction.Contract.ContractType.TransferContract)))
           .build();
-      TransactionCapsule trxCap = new TransactionCapsule(transaction);
-      ProgramResult result = new ProgramResult();
-      result.setResultCode(Protocol.Transaction.Result.contractResult.SUCCESS);
-
+      TransactionCapsule trxCap = spy(new TransactionCapsule(transaction));
       Sha256Hash transactionId = trxCap.getTransactionId();
-      TransactionCapsule trxCapMock = mock(TransactionCapsule.class);
 
       ChainBaseManager chainBaseManagerMock = mock(ChainBaseManager.class);
       BalanceTraceStore balanceTraceStoreMock = mock(BalanceTraceStore.class);
       TransactionStore transactionStoreMock = mock(TransactionStore.class);
-      TransactionInfoCapsule transactionInfoCapsuleMock = mock(TransactionInfoCapsule.class);
-      Protocol.TransactionInfo transactionInfo = Protocol.TransactionInfo.newBuilder().build();
+      Protocol.TransactionInfo transactionInfo = Protocol.TransactionInfo.newBuilder()
+          .setId(transactionId.getByteString()).setFee(100L).build();
 
-      Field field = dbManager.getClass().getDeclaredField("chainBaseManager");
+      Field field = Manager.class.getDeclaredField("chainBaseManager");
       field.setAccessible(true);
       field.set(dbManager, chainBaseManagerMock);
 
       BlockCapsule blockCapMock = Mockito.mock(BlockCapsule.class);
 
-      when(TransactionUtil
-          .buildTransactionInfoInstance(trxCapMock, blockCapMock, traceMock))
-          .thenReturn(transactionInfoCapsuleMock);
-
-      // this make cost > 100 cond is true
-      when(blockCapMock.isMerkleRootEmpty()).thenAnswer(new Answer<Boolean>() {
-        @Override
-        public Boolean answer(InvocationOnMock invocation) throws Throwable {
-          Thread.sleep(100);
-          return true;
-        }
+      mockedStatic.when(() -> TransactionUtil.buildTransactionInfoInstance(
+          eq(trxCap), eq(blockCapMock), any(TransactionTrace.class)))
+          .thenReturn(new TransactionInfoCapsule(transactionInfo));
+      when(blockCapMock.isMerkleRootEmpty()).thenAnswer(invocation -> {
+        Thread.sleep(110);
+        return true;
       });
 
       when(chainBaseManagerMock.getBalanceTraceStore()).thenReturn(balanceTraceStoreMock);
@@ -144,34 +172,29 @@ public class ManagerMockTest {
       when(chainBaseManagerMock.getDynamicPropertiesStore())
           .thenReturn(mock(DynamicPropertiesStore.class));
       when(chainBaseManagerMock.getTransactionStore()).thenReturn(transactionStoreMock);
-      when(trxCapMock.getTransactionId()).thenReturn(transactionId);
-      when(traceMock.getRuntimeResult()).thenReturn(result);
-      when(transactionInfoCapsuleMock.getId()).thenReturn(transactionId.getBytes());
-      when(transactionInfoCapsuleMock.getInstance()).thenReturn(transactionInfo);
-      when(trxCapMock.getInstance()).thenReturn(trxCap.getInstance());
-      when(trxCapMock.validatePubSignature(
-          Mockito.any(AccountStore.class),
-          Mockito.any(DynamicPropertiesStore.class))).thenReturn(true);
-      when(trxCapMock.validateSignature(
-          Mockito.any(AccountStore.class),
-          Mockito.any(DynamicPropertiesStore.class))).thenReturn(true);
+      doReturn(true).when(trxCap).validateSignature(
+          any(AccountStore.class), any(DynamicPropertiesStore.class));
+      doNothing().when(dbManager).validateTapos(trxCap);
+      doNothing().when(dbManager).validateCommon(trxCap);
+      doNothing().when(dbManager).validateDup(trxCap);
+      doNothing().when(dbManager).consumeBandwidth(eq(trxCap), any(TransactionTrace.class));
 
-      doNothing().when(dbManager).validateTapos(trxCapMock);
-      doNothing().when(dbManager).validateCommon(trxCapMock);
-      doNothing().when(dbManager).validateDup(trxCapMock);
+      Assert.assertEquals(transactionInfo, dbManager.processTransaction(trxCap, blockCapMock));
 
-
-      doNothing().when(transactionStoreMock).put(transactionId.getBytes(), trxCapMock);
-      doNothing().when(bandwidthProcessorMock).consume(trxCapMock, traceMock);
-      doNothing().when(dbManager).consumeBandwidth(trxCapMock, traceMock);
-      doNothing().when(balanceTraceStoreMock).initCurrentTransactionBalanceTrace(trxCapMock);
-      doNothing().when(balanceTraceStoreMock).updateCurrentTransactionStatus(anyString());
-      doNothing().when(balanceTraceStoreMock).resetCurrentTransactionTrace();
-
-
-      assertNotNull(
-          when(dbManager.processTransaction(trxCapMock, blockCapMock)).thenCallRealMethod()
-      );
+      Assert.assertEquals(1, traces.constructed().size());
+      TransactionTrace trace = traces.constructed().get(0);
+      verify(trace).init(blockCapMock, false);
+      verify(trace).exec();
+      verify(trace).finalization();
+      // The second call selects the log label only after processing exceeds 100 ms.
+      verify(blockCapMock, times(2)).hasWitnessSignature();
+      verify(transactionStoreMock).put(transactionId.getBytes(), trxCap);
+      verify(balanceTraceStoreMock).initCurrentTransactionBalanceTrace(trxCap);
+      verify(balanceTraceStoreMock).updateCurrentTransactionStatus("SUCCESS");
+      verify(balanceTraceStoreMock).resetCurrentTransactionTrace();
+      assertTrue(trxCap.isInBlock());
+      Assert.assertEquals(100L, trxCap.getOrder());
+      Assert.assertNull(trxCap.getTrxTrace());
     }
   }
 
@@ -179,35 +202,30 @@ public class ManagerMockTest {
                            long exitHeight, long exitCount, String blockTime)
       throws Exception {
     ChainBaseManager chainBaseManagerMock = mock(ChainBaseManager.class);
-    Args argsMock = mock(Args.class);
-
-    when(Args.getInstance()).thenReturn(argsMock);
+    CommonParameter parameter = new CommonParameter();
+    parameter.setShutdownBlockHeight(exitHeight);
+    parameter.setShutdownBlockCount(exitCount);
+    parameter.setShutdownBlockTime(blockTime == null ? null : new CronExpression(blockTime));
+    when(CommonParameter.getInstance()).thenReturn(parameter);
 
     when(chainBaseManagerMock.getHeadBlockNum()).thenReturn(headNum);
     when(chainBaseManagerMock.getHeadBlockTimeStamp()).thenReturn(headTime);
 
-    when(argsMock.getShutdownBlockHeight()).thenReturn(exitHeight);
-    when(argsMock.getShutdownBlockCount()).thenReturn(exitCount);
-    when(argsMock.isP2pDisable()).thenReturn(false);
-    when(argsMock.getShutdownBlockTime())
-        .thenReturn(new CronExpression(blockTime));  //"0 0 12 * * ?"
-
-    Field field = dbManager.getClass().getDeclaredField("chainBaseManager");
+    Field field = Manager.class.getDeclaredField("chainBaseManager");
     field.setAccessible(true);
     field.set(dbManager, chainBaseManagerMock);
   }
 
   @Test
   public void testInitAutoStop() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
       initMockEnv(dbManager, 100L, 12345L,
-          10L, 0L, "0 0 12 * * ?");
+          10L, -1L, null);
 
-      assertThrows(
-          "shutDownBlockHeight 10 is less than headNum 100",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -215,21 +233,23 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockHeight 10 is less than headNum 100",
+          thrown.getCause().getMessage());
     }
 
   }
 
   @Test
   public void testInitAutoStop1() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
       initMockEnv(dbManager,10L, 12345L,
-          100L, 0L, "0 0 12 * * ?");
+          0L, 0L, null);
 
-      assertThrows(
-          "shutDownBlockCount 0 is less than 1",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -237,20 +257,22 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockCount 0 is less than 1", thrown.getCause().getMessage());
     }
   }
 
   @Test
   public void testInitAutoStop2() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
-      initMockEnv(dbManager,10L, 99726143865000L,
-          100L, 1L, "0 0 12 * * ?");
+      // The scheduled time in 2020 has passed at this head timestamp (2021-01-01 UTC).
+      initMockEnv(dbManager, 10L, 1609459200000L,
+          0L, -1L, "0 0 12 1 1 ? 2020");
 
-      assertThrows(
-          "shutDownBlockTime 0 0 12 * * ? is illegal",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -258,21 +280,23 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockTime 0 0 12 1 1 ? 2020 is illegal",
+          thrown.getCause().getMessage());
     }
 
   }
 
   @Test
   public void testInitAutoStop3() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
       initMockEnv(dbManager,10L, 12345L,
-          100L, 1L, "0 0 12 * * ?");
+          100L, 1L, null);
 
-      assertThrows(
-          "shutDownBlockHeight 100 and shutDownBlockCount 1 set both",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -280,21 +304,23 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockHeight 100 and shutDownBlockCount 1 set both",
+          thrown.getCause().getMessage());
     }
 
   }
 
   @Test
   public void testInitAutoStop4() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
       initMockEnv(dbManager, 10L, 12345L,
           100L, -1L, "0 0 12 * * ?");
 
-      assertThrows(
-          "shutDownBlockHeight 100 and shutDownBlockTime 0 0 12 * * ? set both",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -302,21 +328,23 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockHeight 100 and shutDownBlockTime 0 0 12 * * ? set both",
+          thrown.getCause().getMessage());
     }
 
   }
 
   @Test
   public void testInitAutoStop5() throws Exception {
-    Manager dbManager = spy(new Manager());
+    Manager dbManager = new Manager();
     try (MockedStatic<CommonParameter> methodTestMockedStatic
              = mockStatic(CommonParameter.class)) {
       initMockEnv(dbManager,10L, 12345L,
           0L, 1L, "0 0 12 * * ?");
 
-      assertThrows(
-          "shutDownBlockCount 1 and shutDownBlockTime 0 0 12 * * ? set both",
-          Exception.class,
+      InvocationTargetException thrown = assertThrows(
+          InvocationTargetException.class,
           () -> {
             Method privateMethod = Manager.class.getDeclaredMethod(
                 "initAutoStop");
@@ -324,6 +352,9 @@ public class ManagerMockTest {
             privateMethod.invoke(dbManager);
           }
       );
+      Assert.assertEquals(IllegalArgumentException.class, thrown.getCause().getClass());
+      Assert.assertEquals("shutDownBlockCount 1 and shutDownBlockTime 0 0 12 * * ? set both",
+          thrown.getCause().getMessage());
     }
 
   }
@@ -429,6 +460,46 @@ public class ManagerMockTest {
 
     doThrow(new TooBigTransactionResultException()).when(dbManager).pushTransaction(any());
     dbManager.rePush(trx);
+  }
+
+  @Test
+  public void rePushLoopCleansRegistrationForKnownTransaction() throws Exception {
+    assertRePushLoopCleansRegistration(true);
+  }
+
+  @Test
+  public void rePushLoopCleansRegistrationForUnsupportedAuths() throws Exception {
+    assertRePushLoopCleansRegistration(false);
+  }
+
+  private void assertRePushLoopCleansRegistration(boolean alreadyKnown) throws Exception {
+    Manager manager = new Manager();
+    TransactionCapsule tx = new TransactionCapsule(Protocol.Transaction.newBuilder()
+        .setRawData(Protocol.Transaction.raw.newBuilder()
+            .addAuths(Protocol.authority.getDefaultInstance())).build());
+    BlockingQueue<TransactionCapsule> repush = new LinkedBlockingQueue<>();
+    BlockingQueue<TransactionCapsule> pushing = new LinkedBlockingQueue<>();
+    repush.add(tx);
+    setField(manager, "rePushTransactions", repush);
+    setField(manager, "pushTransactionQueue", pushing);
+    ChainBaseManager chain = mock(ChainBaseManager.class);
+    TransactionStore transactions = mock(TransactionStore.class);
+    setField(manager, "chainBaseManager", chain);
+    when(chain.getTransactionStore()).thenReturn(transactions);
+    List<TransactionCapsule> registeredAtLookup = new ArrayList<>();
+    when(transactions.has(any())).thenAnswer(invocation -> {
+      manager.stopRePushThread();
+      registeredAtLookup.addAll(pushing);
+      return alreadyKnown;
+    });
+    Field loop = Manager.class.getDeclaredField("rePushLoop");
+    loop.setAccessible(true);
+
+    ((Runnable) loop.get(manager)).run();
+
+    Assert.assertEquals(Collections.singletonList(tx), registeredAtLookup);
+    assertTrue(repush.isEmpty());
+    assertTrue(pushing.isEmpty());
   }
 
   @Test
@@ -570,16 +641,8 @@ public class ManagerMockTest {
   }
 
   /**
-   * Covers the fork-replay signature recheck added in this PR:
-   * when a block being re-applied during switchFork fails witness signature
-   * validation, the new `if (!validateSignature) throw` block must fire,
-   * surfacing ValidateSignatureException through the existing catch list.
-   *
-   * <p>Strategy: spy(Manager), inject mocked khaosDb/revokingStore/chainBaseManager
-   * so switchFork enters the first apply loop with a single mock block whose
-   * validateSignature returns false. The throw is exercised; downstream
-   * switchback/finally exceptions from partially-mocked applyBlock are tolerated
-   * since the throw line is already executed before they run.
+   * Invalid fork signatures must be rejected before block application. A controlled
+   * restoration failure exposes the original validation error as a suppressed exception.
    */
   @SneakyThrows
   @Test
@@ -590,7 +653,8 @@ public class ManagerMockTest {
     ChainBaseManager cbm = mock(ChainBaseManager.class);
     DynamicPropertiesStore dps = mock(DynamicPropertiesStore.class);
     AccountStore accountStore = mock(AccountStore.class);
-    Sha256Hash sharedHash = Sha256Hash.ZERO_HASH;
+    BlockCapsule ancestor = new BlockCapsule(99, Sha256Hash.ZERO_HASH, 0, ByteString.EMPTY);
+    Sha256Hash sharedHash = ancestor.getBlockId();
     when(cbm.getDynamicPropertiesStore()).thenReturn(dps);
     when(cbm.getAccountStore()).thenReturn(accountStore);
     when(dps.getLatestBlockHeaderHash()).thenReturn(sharedHash);
@@ -606,49 +670,54 @@ public class ManagerMockTest {
     // The bad block goes into the apply loop; the old block lets the while
     // loops in the rollback/switchback paths exit immediately by matching
     // parent hash to the current head hash.
+    KhaosDatabase ancestorDb = new KhaosDatabase();
+    ancestorDb.start(ancestor);
     KhaosDatabase khaosDb = mock(KhaosDatabase.class);
+    when(khaosDb.getMiniStore()).thenReturn(ancestorDb.getMiniStore());
     setField(dbManager, "khaosDb", khaosDb);
 
     BlockCapsule badBlock = mock(BlockCapsule.class);
     BlockCapsule.BlockId badBlockId = mock(BlockCapsule.BlockId.class);
     when(badBlock.getBlockId()).thenReturn(badBlockId);
+    when(badBlock.getParentHash()).thenReturn(sharedHash);
     when(badBlock.getNum()).thenReturn(100L);
     when(badBlock.validateSignature(any(DynamicPropertiesStore.class),
         any(AccountStore.class))).thenReturn(false);
 
-    BlockCapsule oldBlock = mock(BlockCapsule.class);
-    BlockCapsule.BlockId oldBlockId = mock(BlockCapsule.BlockId.class);
-    when(oldBlock.getBlockId()).thenReturn(oldBlockId);
-    when(oldBlock.getParentHash()).thenReturn(sharedHash);
+    BlockCapsule oldBlock = new BlockCapsule(100, sharedHash, 1, ByteString.EMPTY);
+    KhaosDatabase.KhaosBlock oldKhaosBlock = new KhaosDatabase.KhaosBlock(oldBlock);
+    oldKhaosBlock.commit(oldBlock);
+    Consensus consensus = mock(Consensus.class);
+    RuntimeException restoreFailure = new RuntimeException("reached old block restoration");
+    when(consensus.validBlock(oldBlock)).thenThrow(restoreFailure);
+    setField(dbManager, "consensus", consensus);
 
     LinkedList<KhaosDatabase.KhaosBlock> first = new LinkedList<>();
     first.add(new KhaosDatabase.KhaosBlock(badBlock));
     LinkedList<KhaosDatabase.KhaosBlock> value = new LinkedList<>();
-    value.add(new KhaosDatabase.KhaosBlock(oldBlock));
+    value.add(oldKhaosBlock);
     when(khaosDb.getBranch(any(BlockCapsule.BlockId.class), any(Sha256Hash.class)))
         .thenReturn(new Pair<>(first, value));
 
     Method switchFork = Manager.class.getDeclaredMethod("switchFork", BlockCapsule.class);
     switchFork.setAccessible(true);
 
-    // The throw fires before the finally's switchback runs. Switchback's applyBlock
-    // may surface another exception due to partial mocks; we tolerate any throwable
-    // here because the new code's throw has already been executed (line covered).
-    try {
-      switchFork.invoke(dbManager, badBlock);
-    } catch (Throwable ignored) {
-      // expected: switchback path partially mocked
-    }
-
-    // The fix's contract: validateSignature was invoked on the replayed block.
-    verify(badBlock, atLeastOnce()).validateSignature(
-        any(DynamicPropertiesStore.class), any(AccountStore.class));
+    InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+        () -> switchFork.invoke(dbManager, badBlock));
+    Assert.assertSame(restoreFailure, thrown.getCause());
+    Assert.assertEquals(1, restoreFailure.getSuppressed().length);
+    Assert.assertTrue(restoreFailure.getSuppressed()[0] instanceof ValidateSignatureException);
+    verify(badBlock).validateSignature(dps, accountStore);
+    verify(badBlock, never()).setSwitch(true);
+    verify(khaosDb).removeBlk(badBlockId);
+    verify(consensus, never()).validBlock(badBlock);
+    verify(consensus).validBlock(oldBlock);
+    verify(session, never()).commit();
   }
 
   /**
-   * Symmetric "happy path" coverage: when validateSignature returns true, the
-   * throw is skipped and execution continues to applyBlock. Pins that the
-   * new check correctly inverts the boolean (no off-by-one in the `!`).
+   * Valid fork signatures must reach block application. Both application and restoration
+   * fail at a controlled boundary so unexpected exceptions cannot make the test pass.
    */
   @SneakyThrows
   @Test
@@ -658,7 +727,8 @@ public class ManagerMockTest {
     ChainBaseManager cbm = mock(ChainBaseManager.class);
     DynamicPropertiesStore dps = mock(DynamicPropertiesStore.class);
     AccountStore accountStore = mock(AccountStore.class);
-    Sha256Hash sharedHash = Sha256Hash.ZERO_HASH;
+    BlockCapsule ancestor = new BlockCapsule(99, Sha256Hash.ZERO_HASH, 0, ByteString.EMPTY);
+    Sha256Hash sharedHash = ancestor.getBlockId();
     when(cbm.getDynamicPropertiesStore()).thenReturn(dps);
     when(cbm.getAccountStore()).thenReturn(accountStore);
     when(dps.getLatestBlockHeaderHash()).thenReturn(sharedHash);
@@ -669,37 +739,95 @@ public class ManagerMockTest {
     when(revokingStore.buildSession()).thenReturn(session);
     setField(dbManager, "revokingStore", revokingStore);
 
+    KhaosDatabase ancestorDb = new KhaosDatabase();
+    ancestorDb.start(ancestor);
     KhaosDatabase khaosDb = mock(KhaosDatabase.class);
+    when(khaosDb.getMiniStore()).thenReturn(ancestorDb.getMiniStore());
     setField(dbManager, "khaosDb", khaosDb);
 
     BlockCapsule goodBlock = mock(BlockCapsule.class);
     BlockCapsule.BlockId goodBlockId = mock(BlockCapsule.BlockId.class);
     when(goodBlock.getBlockId()).thenReturn(goodBlockId);
+    when(goodBlock.getParentHash()).thenReturn(sharedHash);
     when(goodBlock.getNum()).thenReturn(100L);
     when(goodBlock.validateSignature(any(DynamicPropertiesStore.class),
         any(AccountStore.class))).thenReturn(true);
     // setSwitch returns self for chained call from applyBlock argument expression.
     when(goodBlock.setSwitch(true)).thenReturn(goodBlock);
 
+    Consensus consensus = mock(Consensus.class);
+    RuntimeException applyFailure = new RuntimeException("reached block application");
+    when(consensus.validBlock(goodBlock)).thenThrow(applyFailure);
+    setField(dbManager, "consensus", consensus);
+
+    // switchFork restores a nonempty, already-processed old branch on application failure.
+    BlockCapsule oldBlock = new BlockCapsule(100, sharedHash, 1, ByteString.EMPTY);
+    KhaosDatabase.KhaosBlock oldKhaosBlock = new KhaosDatabase.KhaosBlock(oldBlock);
+    oldKhaosBlock.commit(oldBlock);
+    RuntimeException restoreFailure = new RuntimeException("reached old block restoration");
+    when(consensus.validBlock(oldBlock)).thenThrow(restoreFailure);
+
     LinkedList<KhaosDatabase.KhaosBlock> first = new LinkedList<>();
     first.add(new KhaosDatabase.KhaosBlock(goodBlock));
     LinkedList<KhaosDatabase.KhaosBlock> value = new LinkedList<>();
+    value.add(oldKhaosBlock);
     when(khaosDb.getBranch(any(BlockCapsule.BlockId.class), any(Sha256Hash.class)))
         .thenReturn(new Pair<>(first, value));
 
     Method switchFork = Manager.class.getDeclaredMethod("switchFork", BlockCapsule.class);
     switchFork.setAccessible(true);
-    try {
-      switchFork.invoke(dbManager, goodBlock);
-    } catch (Throwable ignored) {
-      // applyBlock against a mocked BlockCapsule will NPE somewhere; tolerated.
-    }
+    InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+        () -> switchFork.invoke(dbManager, goodBlock));
+    Assert.assertSame(restoreFailure, thrown.getCause());
+    Assert.assertArrayEquals(new Throwable[]{applyFailure}, restoreFailure.getSuppressed());
 
-    // Validation ran AND setSwitch was reached — proves the `if` did not short-circuit
-    // on the false branch when validateSignature returned true.
-    verify(goodBlock, atLeastOnce()).validateSignature(
-        any(DynamicPropertiesStore.class), any(AccountStore.class));
-    verify(goodBlock, atLeastOnce()).setSwitch(true);
+    verify(goodBlock).validateSignature(dps, accountStore);
+    verify(goodBlock).setSwitch(true);
+    verify(consensus).validBlock(goodBlock);
+    verify(consensus).validBlock(oldBlock);
+    verify(session, never()).commit();
+  }
+
+  @Test
+  public void shouldInvalidateTransactionVerificationCacheAcrossAllQueues()
+      throws Exception {
+    Manager manager = new Manager();
+    TransactionCapsule pendingTx = mock(TransactionCapsule.class);
+    TransactionCapsule rePushTx = mock(TransactionCapsule.class);
+    TransactionCapsule poppedTx = mock(TransactionCapsule.class);
+    TransactionCapsule pushingTx = mock(TransactionCapsule.class);
+    BlockingQueue<TransactionCapsule> pending = new LinkedBlockingQueue<>();
+    BlockingQueue<TransactionCapsule> rePush = new LinkedBlockingQueue<>();
+    List<TransactionCapsule> popped = new ArrayList<>();
+    BlockingQueue<TransactionCapsule> pushing = new LinkedBlockingQueue<>();
+    pending.add(pendingTx);
+    rePush.add(rePushTx);
+    popped.add(poppedTx);
+    pushing.add(pushingTx);
+    setField(manager, "pendingTransactions", pending);
+    setField(manager, "rePushTransactions", rePush);
+    setField(manager, "poppedTransactions", popped);
+    setField(manager, "pushTransactionQueue", pushing);
+
+    Method method = Manager.class.getDeclaredMethod("invalidateTransactionVerificationCache");
+    method.setAccessible(true);
+    method.invoke(manager);
+
+    verify(pendingTx).setVerified(false);
+    verify(rePushTx).setVerified(false);
+    verify(poppedTx).setVerified(false);
+    verify(pushingTx).setVerified(false);
+  }
+
+  private TransactionCapsule transaction(long timestamp) {
+    return new TransactionCapsule(Transaction.newBuilder()
+        .setRawData(Transaction.raw.newBuilder().setTimestamp(timestamp)).build());
+  }
+
+  private void updateCache(Manager manager, BlockCapsule block) throws Exception {
+    Method method = Manager.class.getDeclaredMethod("updateTransHashCache", BlockCapsule.class);
+    method.setAccessible(true);
+    method.invoke(manager, block);
   }
 
   private static void setField(Object target, String name, Object value) throws Exception {
