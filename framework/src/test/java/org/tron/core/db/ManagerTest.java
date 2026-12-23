@@ -2103,6 +2103,47 @@ public class ManagerTest extends BaseMethodTest {
     pushQ.clear();
   }
 
+  @Test
+  public void generateBlockPastDeadlineKeepsPendingTransaction() {
+    assertGenerateBlockPastDeadlineKeepsTransaction(dbManager.getPendingTransactions());
+  }
+
+  @Test
+  public void generateBlockPastDeadlineKeepsRePushTransaction() {
+    assertGenerateBlockPastDeadlineKeepsTransaction(dbManager.getRePushTransactions());
+  }
+
+  private void assertGenerateBlockPastDeadlineKeepsTransaction(
+      BlockingQueue<TransactionCapsule> queue) {
+    dbManager.stopRePushThread();
+    dbManager.getPendingTransactions().clear();
+    dbManager.getRePushTransactions().clear();
+    TransactionCapsule trx = new TransactionCapsule(
+        TransferContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFromUtf8("owner"))
+            .setToAddress(ByteString.copyFromUtf8("to"))
+            .setAmount(1).build(),
+        ContractType.TransferContract);
+    queue.add(trx);
+
+    byte[] key = ByteArray.fromHexString(privateKey);
+    ByteString witness = ByteString.copyFrom(PublicMethod.getAddressByteByPrivateKey(privateKey));
+    Param.Miner miner = Param.getInstance().new Miner(key, witness, witness);
+    long now = System.currentTimeMillis();
+
+    try {
+      BlockCapsule block = dbManager.generateBlock(miner, now, now - 1);
+
+      Assert.assertNotNull(block);
+      Assert.assertTrue(block.getTransactions().isEmpty());
+      Assert.assertEquals(1, queue.size());
+      Assert.assertEquals(trx.getTransactionId(), queue.peek().getTransactionId());
+    } finally {
+      dbManager.getPendingTransactions().clear();
+      dbManager.getRePushTransactions().clear();
+    }
+  }
+
   public void adjustBalance(AccountStore accountStore, byte[] accountAddress, long amount)
       throws BalanceInsufficientException {
     Commons.adjustBalance(accountStore, accountAddress, amount,

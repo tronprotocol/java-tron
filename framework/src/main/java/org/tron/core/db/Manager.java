@@ -1710,6 +1710,12 @@ public class Manager {
     boolean isSort = Args.getInstance().isOpenTransactionSort();
     int[] logSize = new int[] {pendingTransactions.size(), rePushTransactions.size(), 0, 0};
     while (pendingTransactions.size() > 0 || rePushTransactions.size() > 0) {
+      if (System.currentTimeMillis() > timeout) {
+        logger.warn("Processing transaction time exceeds the producing time {}.",
+            System.currentTimeMillis());
+        break;
+      }
+
       boolean fromPending = false;
       TransactionCapsule trx;
       if (pendingTransactions.size() > 0) {
@@ -1743,11 +1749,6 @@ public class Manager {
         logger.warn("Trx is null, fromPending: {}, pending: {}, repush: {}.",
                 fromPending, pendingTransactions.size(), rePushTransactions.size());
         continue;
-      }
-      if (System.currentTimeMillis() > timeout) {
-        logger.warn("Processing transaction time exceeds the producing time {}.",
-            System.currentTimeMillis());
-        break;
       }
 
       // check the block size
