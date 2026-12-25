@@ -511,7 +511,8 @@ touch "$MARKER"
 {
   echo "stage=$STAGE"
   echo "dir=$DIAG_DIR"
-  echo "sha=$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  # Container jobs do not own the checkout, so git needs safe.directory to read it.
+  echo "sha=$(git -c safe.directory="$PWD" rev-parse HEAD 2>/dev/null || echo unknown)"
   echo "start=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "command=$*"
 } > "$STATUS_FILE"

@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euxo pipefail
           apt-get update
-          apt-get install -y git unzip build-essential
+          # git keeps a .git checkout for git.properties; unzip is used by the smoke test.
+          apt-get install -y --no-install-recommends git unzip
 
       - name: Checkout source commit
         uses: actions/checkout@v5
@@ -66,19 +67,6 @@ jobs:
           key: release-x64-gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: release-x64-gradle-
 
-      - name: Record build environment
-        run: |
-          set -euo pipefail
-          mkdir -p release-jars
-          {
-            echo "architecture=x64"
-            echo "commit_sha=$(git rev-parse HEAD)"
-            echo "git_ref=${GITHUB_REF}"
-            echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "java_version:"
-            java -version 2>&1
-          } > release-jars/build-metadata-x64.txt
-
       - name: Build release JARs
         run: |
           ./gradlew :framework:buildFullNodeJar \
@@ -87,12 +75,31 @@ jobs:
             --no-daemon \
             --no-build-cache
 
+      # Runs after the build: an untracked release-jars/ makes the JARs' git.properties report
+      # git.dirty=true. The container user does not own the checkout, so git needs safe.directory.
+      - name: Record build environment
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          commit_sha=$(git rev-parse HEAD)
+          mkdir -p release-jars
+          {
+            echo "architecture=x64"
+            echo "commit_sha=${commit_sha}"
+            echo "git_ref=${GITHUB_REF}"
+            echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "java_version:"
+            java -version 2>&1
+          } > release-jars/build-metadata-x64.txt
+
       - name: Smoke test release JARs
         run: |
           set -euo pipefail
           fullnode_version=$(java -jar framework/build/libs/FullNode.jar --version)
           printf '%s\n' "$fullnode_version"
           grep -F -- "Git : ${GITHUB_SHA}" <<< "$fullnode_version"
+          # Only FullNode.jar embeds git.properties; Toolkit.jar and ArchiveManifest.jar do not.
+          unzip -p framework/build/libs/FullNode.jar git.properties | grep -Fx 'git.dirty=false'
           java -jar plugins/build/libs/Toolkit.jar help
           java -jar plugins/build/libs/ArchiveManifest.jar -h
 
@@ -142,19 +149,6 @@ jobs:
           key: release-aarch64-gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: release-aarch64-gradle-
 
-      - name: Record build environment
-        run: |
-          set -euo pipefail
-          mkdir -p release-jars
-          {
-            echo "architecture=aarch64"
-            echo "commit_sha=$(git rev-parse HEAD)"
-            echo "git_ref=${GITHUB_REF}"
-            echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "java_version:"
-            java -version 2>&1
-          } > release-jars/build-metadata-aarch64.txt
-
       - name: Build release JARs
         run: |
           ./gradlew :framework:buildFullNodeJar \
@@ -163,12 +157,30 @@ jobs:
             --no-daemon \
             --no-build-cache
 
+      # Runs after the build: an untracked release-jars/ makes the JARs' git.properties report
+      # git.dirty=true.
+      - name: Record build environment
+        run: |
+          set -euo pipefail
+          commit_sha=$(git rev-parse HEAD)
+          mkdir -p release-jars
+          {
+            echo "architecture=aarch64"
+            echo "commit_sha=${commit_sha}"
+            echo "git_ref=${GITHUB_REF}"
+            echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "java_version:"
+            java -version 2>&1
+          } > release-jars/build-metadata-aarch64.txt
+
       - name: Smoke test release JARs
         run: |
           set -euo pipefail
           fullnode_version=$(java -jar framework/build/libs/FullNode.jar --version)
           printf '%s\n' "$fullnode_version"
           grep -F -- "Git : ${GITHUB_SHA}" <<< "$fullnode_version"
+          # Only FullNode.jar embeds git.properties; Toolkit.jar and ArchiveManifest.jar do not.
+          unzip -p framework/build/libs/FullNode.jar git.properties | grep -Fx 'git.dirty=false'
           java -jar plugins/build/libs/Toolkit.jar help
           java -jar plugins/build/libs/ArchiveManifest.jar -h
 
