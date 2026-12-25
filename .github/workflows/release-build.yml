@@ -98,6 +98,7 @@ jobs:
           fullnode_version=$(java -jar framework/build/libs/FullNode.jar --version)
           printf '%s\n' "$fullnode_version"
           grep -F -- "Git : ${GITHUB_SHA}" <<< "$fullnode_version"
+          # Only FullNode.jar embeds git.properties; Toolkit.jar and ArchiveManifest.jar do not.
           unzip -p framework/build/libs/FullNode.jar git.properties | grep -Fx 'git.dirty=false'
           java -jar plugins/build/libs/Toolkit.jar help
           java -jar plugins/build/libs/ArchiveManifest.jar -h
@@ -178,6 +179,7 @@ jobs:
           fullnode_version=$(java -jar framework/build/libs/FullNode.jar --version)
           printf '%s\n' "$fullnode_version"
           grep -F -- "Git : ${GITHUB_SHA}" <<< "$fullnode_version"
+          # Only FullNode.jar embeds git.properties; Toolkit.jar and ArchiveManifest.jar do not.
           unzip -p framework/build/libs/FullNode.jar git.properties | grep -Fx 'git.dirty=false'
           java -jar plugins/build/libs/Toolkit.jar help
           java -jar plugins/build/libs/ArchiveManifest.jar -h
