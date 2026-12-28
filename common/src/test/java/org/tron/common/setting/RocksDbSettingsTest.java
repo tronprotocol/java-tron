@@ -20,6 +20,7 @@ import static org.junit.Assert.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.stream.Stream;
 import org.junit.Rule;
@@ -35,6 +36,21 @@ public class RocksDbSettingsTest {
 
   @Test
   public void shouldKeepNativeBlockTableDefaults() throws Exception {
+    String nativeOptions = readNativeOptions();
+
+    assertTrue(nativeOptions.contains("block_size=4096"));
+    assertTrue(nativeOptions.contains("pin_l0_filter_and_index_blocks_in_cache=false"));
+    assertTrue(nativeOptions.contains("filter_policy=nullptr"));
+  }
+
+  @Test
+  public void shouldDisableTtlCompaction() throws Exception {
+    // Compare the whole line: compaction_options_fifo can contain "ttl=0" as well.
+    assertTrue(Arrays.stream(readNativeOptions().split("\n"))
+        .anyMatch(line -> "ttl=0".equals(line.trim())));
+  }
+
+  private String readNativeOptions() throws Exception {
     Path database = temporaryFolder.newFolder("rocksdb").toPath();
 
     try (Options options = RocksDbSettings.getOptionsByDbName("test")) {
@@ -50,10 +66,6 @@ public class RocksDbSettingsTest {
           .max(Comparator.comparing(path -> path.getFileName().toString()))
           .orElseThrow(() -> new AssertionError("RocksDB OPTIONS file not found"));
     }
-    String nativeOptions = new String(Files.readAllBytes(optionsFile), StandardCharsets.UTF_8);
-
-    assertTrue(nativeOptions.contains("block_size=4096"));
-    assertTrue(nativeOptions.contains("pin_l0_filter_and_index_blocks_in_cache=false"));
-    assertTrue(nativeOptions.contains("filter_policy=nullptr"));
+    return new String(Files.readAllBytes(optionsFile), StandardCharsets.UTF_8);
   }
 }

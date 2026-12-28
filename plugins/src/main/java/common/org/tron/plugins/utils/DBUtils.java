@@ -17,6 +17,7 @@ import org.rocksdb.Options;
 import org.tron.common.arch.Arch;
 import org.tron.common.utils.MarketOrderPriceComparatorForLevelDB;
 import org.tron.common.utils.MarketOrderPriceComparatorForRocksDB;
+import org.tron.common.utils.RocksDbPlatformOptions;
 import org.tron.protos.Protocol;
 
 public class DBUtils {
@@ -128,6 +129,7 @@ public class DBUtils {
     if (MARKET_PAIR_PRICE_TO_ORDER.equalsIgnoreCase(name)) {
       options.setComparator(new MarketOrderPriceComparatorForRocksDB(new ComparatorOptions()));
     }
+    RocksDbPlatformOptions.apply(options);
     return options;
   }
 
