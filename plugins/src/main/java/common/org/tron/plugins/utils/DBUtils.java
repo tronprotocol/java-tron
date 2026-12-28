@@ -17,6 +17,7 @@ import org.rocksdb.Options;
 import org.tron.common.arch.Arch;
 import org.tron.common.utils.MarketOrderPriceComparatorForLevelDB;
 import org.tron.common.utils.MarketOrderPriceComparatorForRocksDB;
+import org.tron.common.utils.RocksDbTtlUtils;
 import org.tron.protos.Protocol;
 
 public class DBUtils {
@@ -115,6 +116,7 @@ public class DBUtils {
         1, Runtime.getRuntime().availableProcessors()));
     options.setLevel0FileNumCompactionTrigger(4);
     options.setLevelCompactionDynamicLevelBytes(true);
+    RocksDbTtlUtils.disableTtlCompaction(options);
     final BlockBasedTableConfig tableCfg;
     options.setTableFormatConfig(tableCfg = new BlockBasedTableConfig());
     tableCfg.setBlockSize(64 * 1024);

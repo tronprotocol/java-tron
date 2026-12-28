@@ -15,6 +15,7 @@ import org.rocksdb.RocksDB;
 import org.rocksdb.Statistics;
 import org.slf4j.LoggerFactory;
 import org.tron.common.utils.MarketOrderPriceComparatorForRocksDB;
+import org.tron.common.utils.RocksDbTtlUtils;
 import org.tron.core.Constant;
 
 @Slf4j
@@ -199,6 +200,7 @@ public class RocksDbSettings {
     options.setIncreaseParallelism(1);
     options.setLevelCompactionDynamicLevelBytes(true);
     options.setMaxOpenFiles(settings.getMaxOpenFiles());
+    RocksDbTtlUtils.disableTtlCompaction(options);
 
     // general options supported user config
     options.setNumLevels(settings.getLevelNumber());
