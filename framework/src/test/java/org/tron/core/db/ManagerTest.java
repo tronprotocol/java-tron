@@ -2118,21 +2118,12 @@ public class ManagerTest extends BaseMethodTest {
     dbManager.stopRePushThread();
     dbManager.getPendingTransactions().clear();
     dbManager.getRePushTransactions().clear();
-    TransactionCapsule trx = new TransactionCapsule(
-        TransferContract.newBuilder()
-            .setOwnerAddress(ByteString.copyFromUtf8("owner"))
-            .setToAddress(ByteString.copyFromUtf8("to"))
-            .setAmount(1).build(),
-        ContractType.TransferContract);
+    TransactionCapsule trx = unsignedTransfer("owner");
     queue.add(trx);
-
-    byte[] key = ByteArray.fromHexString(privateKey);
-    ByteString witness = ByteString.copyFrom(PublicMethod.getAddressByteByPrivateKey(privateKey));
-    Param.Miner miner = Param.getInstance().new Miner(key, witness, witness);
     long now = System.currentTimeMillis();
 
     try {
-      BlockCapsule block = dbManager.generateBlock(miner, now, now - 1);
+      BlockCapsule block = dbManager.generateBlock(localWitnessMiner(), now, now - 1);
 
       Assert.assertNotNull(block);
       Assert.assertTrue(block.getTransactions().isEmpty());
@@ -2142,6 +2133,75 @@ public class ManagerTest extends BaseMethodTest {
       dbManager.getPendingTransactions().clear();
       dbManager.getRePushTransactions().clear();
     }
+  }
+
+  @Test
+  public void generateBlockRequeuesTransactionThatDoesNotFit() {
+    Transaction transfer = unsignedTransfer("owner").getInstance();
+    TransactionCapsule oversized = new TransactionCapsule(transfer.toBuilder()
+        .setRawData(transfer.getRawData().toBuilder()
+            .setData(ByteString.copyFrom(new byte[Parameter.ChainConstant.BLOCK_SIZE])))
+        .build());
+    assertGenerateBlockRequeuesSkippedTransaction(oversized);
+  }
+
+  @Test
+  public void generateBlockRequeuesSecondShieldedTransaction() {
+    assertGenerateBlockRequeuesSkippedTransaction(shieldedTransfer(2), shieldedTransfer(1));
+  }
+
+  @Test
+  public void generateBlockRequeuesTransactionAfterSameOwnerPermissionUpdate() {
+    TransactionCapsule permissionUpdate = new TransactionCapsule(
+        AccountContract.AccountPermissionUpdateContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFromUtf8("owner")).build(),
+        ContractType.AccountPermissionUpdateContract);
+    assertGenerateBlockRequeuesSkippedTransaction(unsignedTransfer("owner"), permissionUpdate);
+  }
+
+  private void assertGenerateBlockRequeuesSkippedTransaction(
+      TransactionCapsule skipped, TransactionCapsule... before) {
+    dbManager.stopRePushThread();
+    dbManager.getPendingTransactions().clear();
+    dbManager.getRePushTransactions().clear();
+    dbManager.getPendingTransactions().addAll(Arrays.asList(before));
+    dbManager.getPendingTransactions().add(skipped);
+    long now = System.currentTimeMillis();
+
+    try {
+      BlockCapsule block = dbManager.generateBlock(localWitnessMiner(), now,
+          now + TimeUnit.MINUTES.toMillis(1));
+
+      Assert.assertNotNull(block);
+      Assert.assertFalse(block.getTransactions().stream()
+          .anyMatch(t -> t.getTransactionId().equals(skipped.getTransactionId())));
+      Assert.assertTrue(dbManager.getRePushTransactions().stream()
+          .anyMatch(t -> t.getTransactionId().equals(skipped.getTransactionId())));
+    } finally {
+      dbManager.getPendingTransactions().clear();
+      dbManager.getRePushTransactions().clear();
+    }
+  }
+
+  private TransactionCapsule unsignedTransfer(String owner) {
+    return new TransactionCapsule(
+        TransferContract.newBuilder()
+            .setOwnerAddress(ByteString.copyFromUtf8(owner))
+            .setToAddress(ByteString.copyFromUtf8("to"))
+            .setAmount(1).build(),
+        ContractType.TransferContract);
+  }
+
+  private TransactionCapsule shieldedTransfer(long fromAmount) {
+    return new TransactionCapsule(
+        ShieldContract.ShieldedTransferContract.newBuilder().setFromAmount(fromAmount).build(),
+        ContractType.ShieldedTransferContract);
+  }
+
+  private Param.Miner localWitnessMiner() {
+    byte[] key = ByteArray.fromHexString(privateKey);
+    ByteString witness = ByteString.copyFrom(PublicMethod.getAddressByteByPrivateKey(privateKey));
+    return Param.getInstance().new Miner(key, witness, witness);
   }
 
   public void adjustBalance(AccountStore accountStore, byte[] accountAddress, long amount)
