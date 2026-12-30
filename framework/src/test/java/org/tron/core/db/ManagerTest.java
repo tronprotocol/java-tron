@@ -1868,11 +1868,11 @@ public class ManagerTest extends BaseMethodTest {
   }
 
   @Test
-  public void rePushRejectsRevokedSignatureAfterGenerateBlockDiscard() throws Exception {
+  public void rePushRejectsRevokedSignatureAfterGenerateBlockRequeue() throws Exception {
     assertRePushRejectsRevokedSignature(true);
   }
 
-  private void assertRePushRejectsRevokedSignature(boolean discardDuringGeneration)
+  private void assertRePushRejectsRevokedSignature(boolean requeueDuringGeneration)
       throws Exception {
     dbManager.stopRePushThread();
     byte[] witnessKey = ByteArray.fromHexString(privateKey);
@@ -1895,7 +1895,7 @@ public class ManagerTest extends BaseMethodTest {
     tx.sign(oldKey.getPrivKeyBytes());
     Assert.assertTrue(dbManager.pushTransaction(tx));
     Assert.assertTrue(tx.isVerified());
-    tx.setTime(discardDuringGeneration ? System.currentTimeMillis() : 0);
+    tx.setTime(requeueDuringGeneration ? System.currentTimeMillis() : 0);
     dbManager.getPendingTransactions().remove(tx);
     dbManager.getRePushTransactions().add(tx);
     // Retain the reference before the permission update enters pending or a block.
@@ -1948,7 +1948,7 @@ public class ManagerTest extends BaseMethodTest {
           TimeUnit.SECONDS));
       Assert.assertEquals(Collections.singletonList(tx), new ArrayList<>(pushing));
       BlockCapsule block;
-      if (discardDuringGeneration) {
+      if (requeueDuringGeneration) {
         Assert.assertTrue(dbManager.pushTransaction(update));
         boolean originalSort = Args.getInstance().isOpenTransactionSort();
         Args.getInstance().setOpenTransactionSort(false);
@@ -1961,8 +1961,9 @@ public class ManagerTest extends BaseMethodTest {
             Assert.assertEquals(1, block.getTransactions().size());
             Assert.assertEquals(update.getTransactionId(),
                 block.getTransactions().get(0).getTransactionId());
-            Assert.assertTrue(dbManager.getRePushTransactions().isEmpty());
-            Assert.assertTrue("generateBlock discarded the held transaction before clearing its "
+            Assert.assertEquals(Collections.singletonList(tx),
+                new ArrayList<>(dbManager.getRePushTransactions()));
+            Assert.assertTrue("generateBlock requeued the held transaction after clearing its "
                 + "verification cache", held.isVerified());
             dbManager.pushBlock(block);
           }
@@ -1981,7 +1982,8 @@ public class ManagerTest extends BaseMethodTest {
       Assert.assertEquals(newAddress, chainManager.getAccountStore().get(owner)
           .getPermissionById(0).getKeys(0).getAddress());
       Assert.assertTrue(dbManager.getPendingTransactions().isEmpty());
-      Assert.assertTrue(dbManager.getRePushTransactions().isEmpty());
+      Assert.assertEquals(requeueDuringGeneration ? Collections.singletonList(tx)
+              : Collections.emptyList(), new ArrayList<>(dbManager.getRePushTransactions()));
       Set<String> owners = (Set<String>) ReflectUtils.getFieldObject(dbManager, "ownerAddressSet");
       Assert.assertTrue("The queued transaction must retain the owner marker",
           owners.contains(ByteArray.toHexString(owner)));
@@ -1995,6 +1997,7 @@ public class ManagerTest extends BaseMethodTest {
 
       Assert.assertTrue("A removed transaction signed by the revoked key must not enter pending",
           dbManager.getPendingTransactions().isEmpty());
+      Assert.assertTrue(dbManager.getRePushTransactions().isEmpty());
       Assert.assertFalse(held.isVerified());
       Assert.assertTrue(pushing.isEmpty());
       Assert.assertEquals(Collections.singletonList(2), queuedDuringVerification);
