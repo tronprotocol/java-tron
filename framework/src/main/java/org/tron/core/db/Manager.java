@@ -1706,10 +1706,17 @@ public class Manager {
     Set<String> accountSet = new HashSet<>();
     AtomicInteger shieldedTransCounts = new AtomicInteger(0);
     List<TransactionCapsule> toBePacked = new ArrayList<>();
+    List<TransactionCapsule> skipped = new ArrayList<>();
     long currentSize = blockCapsule.getInstance().getSerializedSize();
     boolean isSort = Args.getInstance().isOpenTransactionSort();
     int[] logSize = new int[] {pendingTransactions.size(), rePushTransactions.size(), 0, 0};
     while (pendingTransactions.size() > 0 || rePushTransactions.size() > 0) {
+      if (System.currentTimeMillis() > timeout) {
+        logger.warn("Processing transaction time exceeds the producing time {}.",
+            System.currentTimeMillis());
+        break;
+      }
+
       boolean fromPending = false;
       TransactionCapsule trx;
       if (pendingTransactions.size() > 0) {
@@ -1744,29 +1751,27 @@ public class Manager {
                 fromPending, pendingTransactions.size(), rePushTransactions.size());
         continue;
       }
-      if (System.currentTimeMillis() > timeout) {
-        logger.warn("Processing transaction time exceeds the producing time {}.",
-            System.currentTimeMillis());
-        break;
-      }
 
       // check the block size
       long trxPackSize = trx.computeTrxSizeForBlockMessage();
       if ((currentSize + trxPackSize)
           > ChainConstant.BLOCK_SIZE) {
         postponedTrxCount++;
+        skipped.add(trx);
         continue; // try pack more small trx
       }
       //shielded transaction
       Transaction transaction = trx.getInstance();
       if (isShieldedTransaction(transaction)
           && shieldedTransCounts.incrementAndGet() > SHIELDED_TRANS_IN_BLOCK_COUNTS) {
+        skipped.add(trx);
         continue;
       }
       //multi sign transaction
       byte[] owner = trx.getOwnerAddress();
       String ownerAddress = ByteArray.toHexString(owner);
       if (accountSet.contains(ownerAddress)) {
+        skipped.add(trx);
         continue;
       } else {
         if (isMultiSignTransaction(transaction)) {
@@ -1799,6 +1804,9 @@ public class Manager {
             blockCapsule.getNum(), e.getMessage());
       }
     }
+    rePushTransactions.addAll(skipped);
+    Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, skipped.size(),
+        MetricLabels.Gauge.QUEUE_REPUSH);
     blockCapsule.addAllTransactions(toBePacked);
     accountStateCallBack.executeGenerateFinish();
 
